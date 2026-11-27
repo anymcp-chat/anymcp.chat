@@ -18,6 +18,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { verifier } from "./jwt.mjs";
 
 const E = process.env;
 const list = (s) => (s || "").split(",").map((x) => x.trim()).filter(Boolean);
@@ -56,33 +57,9 @@ async function loadTools() {
 }
 loadTools().catch((e) => console.error("tools/list failed:", e.message));
 
-// ---- Auth: the bar sends the user's SaaS session JWT; check it against the JWKS ----
-let jwks = [], jwksAt = 0;
-async function publicKey(kid) {
-  if (!jwks.some((k) => k.kid === kid) && Date.now() - jwksAt > 60_000) {
-    jwksAt = Date.now();
-    jwks = (await (await fetch(E.JWKS_URL)).json()).keys ?? [];
-  }
-  const jwk = jwks.find((k) => k.kid === kid);
-  return jwk && crypto.createPublicKey({ key: jwk, format: "jwk" });
-}
-const b64json = (s) => JSON.parse(Buffer.from(s, "base64url").toString());
-async function verify(token) {
-  try {
-    const [h, p, sig] = token.split(".");
-    const head = b64json(h), claims = b64json(p);
-    if (head.alg !== "ES256" && head.alg !== "RS256") return null;
-    const key = await publicKey(head.kid);
-    if (!key) return null;
-    const ok = crypto.verify("sha256", Buffer.from(`${h}.${p}`), head.alg === "ES256" ? { key, dsaEncoding: "ieee-p1363" } : key, Buffer.from(sig, "base64url"));
-    const aud = [].concat(claims.aud ?? []);
-    if (!ok || !(claims.exp * 1000 > Date.now())) return null;
-    if ((E.JWT_ISS && claims.iss !== E.JWT_ISS) || (E.JWT_AUD && !aud.includes(E.JWT_AUD))) return null;
-    return claims.sub === E.USER_SUB ? claims : null;
-  } catch {
-    return null;
-  }
-}
+// ---- Auth: the bar sends the user's SaaS session JWT; it must be this Sprite's user ----
+const verifyJwt = verifier({ jwksUrl: E.JWKS_URL, iss: E.JWT_ISS, aud: E.JWT_AUD });
+const verify = async (token) => (await verifyJwt(token))?.sub === E.USER_SUB;
 
 // ---- One Claude turn ----
 const note = () =>

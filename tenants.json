@@ -1,0 +1,15 @@
+{
+  "minmax": {
+    "name": "minmax",
+    "mcpUrl": "https://minmax.page/mcp",
+    "mcpName": "minmax",
+    "jwksUrl": "https://pzievdmmqmunyulbakvm.supabase.co/auth/v1/.well-known/jwks.json",
+    "iss": "https://pzievdmmqmunyulbakvm.supabase.co/auth/v1",
+    "aud": "authenticated",
+    "origins": ["https://minmax.page"],
+    "confirm": ["publish_page", "change_link", "request_contact", "answer_request", "domain"],
+    "model": "sonnet",
+    "maxBudgetUsd": "1",
+    "instructions": "The user edits their own minmax.page profile. Start from get_page; save_page replaces the whole page, so always send the complete page."
+  }
+}
