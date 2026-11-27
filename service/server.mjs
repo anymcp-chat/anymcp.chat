@@ -174,6 +174,9 @@ http
       if (req.method === "GET" && RUNTIME.includes(file)) {
         return res.writeHead(200, { "content-type": "text/javascript" }).end(readFileSync(new URL(`../runtime/${file}`, import.meta.url)));
       }
+      if (req.method === "GET" && u.pathname === "/bar.js") {
+        return res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=300" }).end(readFileSync(new URL("../bar/bar.js", import.meta.url)));
+      }
       if (!u.pathname.startsWith("/api/")) return send(res, 404, { error: "not found" });
 
       const tenant = u.searchParams.get("tenant");
