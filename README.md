@@ -16,7 +16,7 @@ Everything is one Cloudflare Pages project (`wrangler.toml`): static files in `p
 ## Deploy
 - D1 database bound as `DB` (its id in `wrangler.toml`; tables are created on first use).
 - Secret `CLOUD_KEY`: 64 hex chars (`openssl rand -hex 32`). Losing it orphans every stored agent.
-- `npx wrangler pages deploy` (project `anymcp-chat`), custom domain `anymcp.chat`.
+- `npm run build` (copies `public/` to `dist/`, the folder Agent Keyboard's Pages workflow deploys), then `npx wrangler pages deploy` (project `anymcp-chat`), custom domain `anymcp.chat`. Functions come from `functions/` and the D1 binding from `wrangler.toml` on every deploy.
 
 ## Runtime API
 All routes except `/health` need `Authorization: Bearer <the user's SaaS session JWT>` (checked against the SaaS's JWKS; `sub` must be the Sprite's user).
