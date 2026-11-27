@@ -23,7 +23,7 @@ const httpsUrl = (u) => typeof u === "string" && /^https:\/\/[^/]+/.test(u) && U
 const str = (v, max) => (typeof v === "string" ? v.slice(0, max) : undefined);
 const configs = new Map(); // host -> { at, t }, cached 5 min per isolate
 async function fetchConfig(host) {
-  const r = await fetch(`https://${host}/.well-known/anymcp.json`, { redirect: "error", signal: AbortSignal.timeout(5000), cf: { cacheTtl: 300 } });
+  const r = await fetch(`https://${host}/.well-known/anymcp.json`, { redirect: "manual", signal: AbortSignal.timeout(5000), cf: { cacheTtl: 300 } });
   const text = r.ok ? await r.text() : "";
   if (!text || text.length > 2e4) return null;
   const c = JSON.parse(text);
