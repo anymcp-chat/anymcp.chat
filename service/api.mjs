@@ -136,10 +136,20 @@ async function advance(env, flow, t) {
       const sprite = await s.create(flow.sprite).catch((e) => (e.status === 409 ? s.get(flow.sprite) : Promise.reject(e)));
       await s.setPublic(flow.sprite); // the runtime checks every request's JWT itself
       flow.url = sprite.url.replace(/\/$/, "");
-      // Remove what earlier failed setups for this app left behind (their Sprites and Claude connectors).
-      const mine = new RegExp(`^(anthropic-)?${flow.sprite.slice(0, -8)}[0-9a-f]{8}$`), stale = (n) => mine.test(n) && !n.endsWith(flow.sprite);
-      for (const x of await s.list(flow.sprite.slice(0, -8)).catch(() => [])) if (stale(x.name)) await s.remove(x.name).catch(() => {});
-      for (const c of await s.connections().catch(() => [])) if (stale(c.name ?? "")) await s.removeConnection(c.id).catch(() => {});
+      // Remove the Sprites earlier failed setups for this app left behind.
+      const mine = new RegExp(`^${flow.sprite.slice(0, -8)}[0-9a-f]{8}$`);
+      for (const x of await s.list(flow.sprite.slice(0, -8)).catch(() => [])) if (mine.test(x.name) && x.name !== flow.sprite) await s.remove(x.name).catch(() => {});
+      // One Claude connector serves all the user's anymcp-* Sprites (as Agent Keyboard's does its ak-* ones):
+      // reuse it and skip the sign-in; other anymcp connectors (left by earlier setups) go.
+      const ours = (await s.connections().catch(() => [])).filter((c) => (c.access_policy?.name_prefix ?? c.name?.replace(/^anthropic-/, "") ?? "").startsWith("anymcp-"));
+      const keep = ours.find((c) => c.access_policy?.name_prefix === "anymcp-") ?? ours.at(-1);
+      for (const c of ours) if (c !== keep && mine.test(c.access_policy?.name_prefix ?? "")) await s.removeConnection(c.id).catch(() => {});
+      if (keep) {
+        if (keep.access_policy?.name_prefix !== "anymcp-") await s.setPolicy(keep.id, "anymcp-");
+        flow.connection = keep.id;
+        await s.exec(flow.sprite, install(env, runtimeEnv(flow, t)), { timeoutMs: 30e3 });
+        return to(flow, "install", "installing the agent");
+      }
       await claudeLoginStart(s, flow.sprite);
       return to(flow, "claude", "starting Claude sign-in");
     }
@@ -169,6 +179,7 @@ async function advance(env, flow, t) {
         return to(flow, "claude", "starting Claude sign-in", r?.error ?? "Claude sign-in took too long. Try again.");
       }
       flow.connection = r.id;
+      await s.setPolicy(r.id, "anymcp-"); // shared by the user's anymcp-* Sprites
       await s.exec(flow.sprite, install(env, runtimeEnv(flow, t)), { timeoutMs: 30e3 });
       return to(flow, "install", "installing the agent");
     }
@@ -238,7 +249,9 @@ async function act(env, k, agent, action) {
   else if (action === "update") await s.exec(agent.sprite, `${download(env)} && sprite-env services restart anymcp && ${health}`, { timeoutMs: 90e3 });
   else if (action === "delete") {
     await s.remove(agent.sprite).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
-    await s.removeConnection(agent.connection).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
+    // The Claude connector is shared by the user's anymcp-* Sprites: it goes with the last one.
+    if (!(await s.list("anymcp-")).some((x) => x.name !== agent.sprite))
+      await s.removeConnection(agent.connection).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
     await put(env, "agents", k, null);
   } else throw Object.assign(new Error("unknown action"), { code: 400 });
 }
