@@ -15,7 +15,7 @@ export async function claudeLoginStart(api, name) {
   await api.exec(
     name,
     `tmux kill-session -t ${S} 2>/dev/null; rm -f ${OUT}; ` +
-      `tmux new-session -d -s ${S} -x 500 -y 60 "env -u ANTHROPIC_BASE_URL -u CLAUDE_CODE_OAUTH_TOKEN ~/.local/bin/claude setup-token"`,
+      `tmux new-session -d -s ${S} -x 500 -y 60 "env -u ANTHROPIC_BASE_URL -u CLAUDE_CODE_OAUTH_TOKEN $(command -v claude || echo ~/.local/bin/claude) setup-token"`,
     { timeoutMs: 30_000 },
   );
 }
@@ -24,6 +24,18 @@ export async function claudeLoginStart(api, name) {
 export async function claudeLoginUrl(api, name) {
   const { out } = await api.exec(name, `${PANE} 2>/dev/null | grep -o 'https://[^ ]*oauth/authorize[^ ]*' | head -1`, { timeoutMs: 30_000 });
   return out.split("\n").find((l) => l.startsWith("https://")) ?? null;
+}
+
+/** Why no link appeared: Claude missing, the login gone, or the last lines on its screen. */
+export async function claudeLoginWhy(api, name) {
+  const { out } = await api.exec(
+    name,
+    `command -v claude >/dev/null || [ -x ~/.local/bin/claude ] || { echo "Claude Code isn't installed on the Sprite."; exit 0; }; ` +
+      `tmux has-session -t ${S} 2>/dev/null || { echo "Claude's sign-in exited before showing a link."; exit 0; }; ` +
+      `echo "Claude's screen: $(${PANE} | grep -v '^\\s*$' | tail -3 | tr '\\n' ' ' | cut -c1-240)"`,
+    { timeoutMs: 30_000 },
+  ).catch((e) => ({ out: e.message.slice(0, 240) }));
+  return out.trim();
 }
 
 // Runs on the Sprite: create the connector from the token in T, print its id.

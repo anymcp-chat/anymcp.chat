@@ -6,7 +6,7 @@
 //
 // Bindings: DB (D1). Secrets/vars: CLOUD_KEY (64 hex chars), PUBLIC_URL (https://anymcp.chat; defaults to the request's origin).
 import { mint, pollClaim, register, sprites } from "./fly.mjs";
-import { claudeConnection, claudeLoginStart, claudeLoginSubmit, claudeLoginUrl } from "./claude.mjs";
+import { claudeConnection, claudeLoginStart, claudeLoginSubmit, claudeLoginUrl, claudeLoginWhy } from "./claude.mjs";
 import { verifier } from "../public/runtime/jwt.mjs";
 import TENANTS from "../tenants.json" with { type: "json" };
 
@@ -151,7 +151,7 @@ async function advance(env, flow, t) {
       }
       const url = await claudeLoginUrl(await api(flow), flow.sprite);
       if (url) return Object.assign(flow, { loginUrl: url, detail: "" });
-      if (now() - flow.since > 90e3) throw new Error("Claude's sign-in link did not appear on the Sprite.");
+      if (now() - flow.since > 90e3) throw new Error(`Claude's sign-in link did not appear on the Sprite. ${await claudeLoginWhy(await api(flow), flow.sprite)}`.trim());
       return;
     }
     case "connector": {
