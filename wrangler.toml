@@ -10,4 +10,4 @@ PUBLIC_URL = "https://anymcp.chat"
 [[d1_databases]]
 binding = "DB"
 database_name = "anymcp"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "c764a181-9cf9-44cb-a538-dc0b08ef1ade"
