@@ -72,6 +72,7 @@ export function sprites({ sprites_api, sprites_token }) {
     get: (name) => call("GET", `/sprites/${name}`).then((d) => d.data ?? d),
     create: (name) => call("POST", "/sprites", { name }).then((d) => d.data ?? d),
     remove: (name) => call("DELETE", `/sprites/${name}`),
+    list: (prefix) => call("GET", `/sprites?prefix=${encodeURIComponent(prefix)}&max_results=500`).then((d) => d.sprites ?? []),
     setPublic: (name) => call("PUT", `/sprites/${name}`, { url_settings: { auth: "public" } }),
     createConnection: (body) => call("POST", "/oauth/connections/custom_api", body).then((d) => d.connection ?? d.data ?? d),
     connections: () => call("GET", "/oauth/connections").then((d) => d.connections ?? d.data ?? d),

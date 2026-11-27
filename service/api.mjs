@@ -136,6 +136,10 @@ async function advance(env, flow, t) {
       const sprite = await s.create(flow.sprite).catch((e) => (e.status === 409 ? s.get(flow.sprite) : Promise.reject(e)));
       await s.setPublic(flow.sprite); // the runtime checks every request's JWT itself
       flow.url = sprite.url.replace(/\/$/, "");
+      // Remove what earlier failed setups for this app left behind (their Sprites and Claude connectors).
+      const mine = new RegExp(`^(anthropic-)?${flow.sprite.slice(0, -8)}[0-9a-f]{8}$`), stale = (n) => mine.test(n) && !n.endsWith(flow.sprite);
+      for (const x of await s.list(flow.sprite.slice(0, -8)).catch(() => [])) if (stale(x.name)) await s.remove(x.name).catch(() => {});
+      for (const c of await s.connections().catch(() => [])) if (stale(c.name ?? "")) await s.removeConnection(c.id).catch(() => {});
       await claudeLoginStart(s, flow.sprite);
       return to(flow, "claude", "starting Claude sign-in");
     }
@@ -302,6 +306,12 @@ async function handle(req, env, cors, waitUntil) {
     if (typeof mcpToken !== "string" || !mcpToken) return send(400, { error: "mcpToken is required" }, cors);
     if (!claims.email) return send(400, { error: "the session has no email" }, cors);
     if (await limited(env, req.headers.get("cf-connecting-ip") ?? "unknown")) return send(429, { error: "too many attempts, try again later" }, cors);
+    // A failed setup keeps its Fly sign-in and Sprite: retry from the Sprite step without asking for Fly again.
+    if (running?.assertion && (await mint(running.assertion).then(() => true, () => false))) {
+      const flow = to({ ...running, mcpToken, creds: null, loginUrl: null }, "sprite", "setting up your Sprite");
+      await put(env, "flows", k, flow);
+      return send(200, { flow: flowView(flow) }, cors);
+    }
     const flow = to({ tenant, sub: claims.sub, email: claims.email, mcpToken, sprite: `anymcp-${tenant.replace(/[^a-z0-9]+/g, "-").slice(0, 30)}-${hex(4)}` }, "starting", "getting a Fly code");
     await put(env, "flows", k, flow);
     return send(200, { flow: flowView(flow) }, cors);
