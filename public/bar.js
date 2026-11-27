@@ -778,7 +778,9 @@
       setDeadline();
       pollT = setTimeout(refresh, 3000);
     } catch (e) {
-      flow = { step: "error", error: e.message };
+      // busy: an earlier step still holds the lock (a reload can leave it for up to 2 min), so keep retrying.
+      if (/^busy/.test(e.message)) (flow = { step: "wait", detail: "Finishing the previous step" }), (pollT = setTimeout(() => enable(t, again), 5000));
+      else flow = { step: "error", error: e.message };
     }
     expand();
   }
