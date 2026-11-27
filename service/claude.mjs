@@ -9,6 +9,9 @@ const S = "ak-login";
 const PANE = `tmux capture-pane -p -J -t ${S}`;
 const OUT = "~/anymcp-connector.out";
 const b64 = (s) => Buffer.from(s).toString("base64");
+// Sprites pause when no exec or request is open, freezing background tmux work; each poll holds one open
+// for up to 20s (until `test` passes) so the sign-in and install keep running between polls.
+export const WAIT = (test) => `for _ in $(seq 20); do ${test} && break; sleep 1; done`;
 
 /** Start the login on `name` (returns at once; claudeLoginUrl picks up the link). */
 export async function claudeLoginStart(api, name) {
@@ -22,7 +25,7 @@ export async function claudeLoginStart(api, name) {
 
 /** The claude.ai sign-in URL once it has appeared, else null. */
 export async function claudeLoginUrl(api, name) {
-  const { out } = await api.exec(name, `${PANE} 2>/dev/null | grep -o 'https://[^ ]*oauth/authorize[^ ]*' | head -1`, { timeoutMs: 30_000 });
+  const { out } = await api.exec(name, `${WAIT(`${PANE} 2>/dev/null | grep -q oauth/authorize`)}; ${PANE} 2>/dev/null | grep -o 'https://[^ ]*oauth/authorize[^ ]*' | head -1`, { timeoutMs: 30_000 });
   return out.split("\n").find((l) => l.startsWith("https://")) ?? null;
 }
 
@@ -77,7 +80,7 @@ export async function claudeLoginSubmit(api, name, code, { sprites_api, sprites_
 
 /** null while the background job runs, then { id } or { error }. */
 export async function claudeConnection(api, name) {
-  const { out } = await api.exec(name, `cat ${OUT} 2>/dev/null; true`, { timeoutMs: 30_000 });
+  const { out } = await api.exec(name, `${WAIT(`[ -f ${OUT} ]`)}; cat ${OUT} 2>/dev/null; true`, { timeoutMs: 30_000 });
   if (!out) return null;
   const id = out.match(/CONNECTION (\S+)/)?.[1];
   return id ? { id } : { error: out.replace(/^ERROR /, "").slice(0, 300) };

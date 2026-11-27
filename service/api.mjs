@@ -6,7 +6,7 @@
 //
 // Bindings: DB (D1). Secrets/vars: CLOUD_KEY (64 hex chars), PUBLIC_URL (https://anymcp.chat; defaults to the request's origin).
 import { mint, pollClaim, register, sprites } from "./fly.mjs";
-import { claudeConnection, claudeLoginStart, claudeLoginSubmit, claudeLoginUrl, claudeLoginWhy } from "./claude.mjs";
+import { WAIT, claudeConnection, claudeLoginStart, claudeLoginSubmit, claudeLoginUrl, claudeLoginWhy } from "./claude.mjs";
 import { verifier } from "../public/runtime/jwt.mjs";
 import TENANTS from "../tenants.json" with { type: "json" };
 
@@ -173,7 +173,7 @@ async function advance(env, flow, t) {
       return to(flow, "install", "installing the agent");
     }
     case "install": {
-      const { out } = await (await api(flow)).exec(flow.sprite, "cat ~/anymcp-install.status 2>/dev/null; true", { timeoutMs: 30e3 });
+      const { out } = await (await api(flow)).exec(flow.sprite, `${WAIT("[ -f ~/anymcp-install.status ]")}; cat ~/anymcp-install.status 2>/dev/null; true`, { timeoutMs: 30e3 });
       if (out.startsWith("ok")) return "done";
       if (out.startsWith("fail")) throw new Error(`The install failed: ${out.slice(4).trim().slice(-300)}`);
       if (now() - flow.since > 600e3) throw new Error("The install took too long.");
