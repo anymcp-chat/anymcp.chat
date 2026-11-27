@@ -202,6 +202,10 @@ function runtimeEnv(flow, t) {
 // Download the runtime from PUBLIC_URL (else the deploy serving this request) and (re)start the service on the Sprite.
 const base = (env) => env.PUBLIC_URL.replace(/\/$/, "");
 const download = (env) => RUNTIME.map((f) => `curl -fsSL ${shq(`${base(env)}/runtime/${f}`)} -o ~/anymcp/app/${f}`).join(" && ");
+// Swap in a newer runtime when one is published, unless a turn is running.
+const autoUpdate = (env) =>
+  `mkdir -p ~/anymcp/app/new && cd ~/anymcp/app && ${download(env).replaceAll("/app/", "/app/new/")} && ` +
+  `{ ${RUNTIME.map((f) => `cmp -s new/${f} ${f}`).join(" && ")} || { curl -sf localhost:8080/health | grep -q '"busy":false' && mv new/* . && sprite-env services restart anymcp; }; }`;
 const health = `for _ in $(seq 30); do curl -sf localhost:8080/health >/dev/null && exit 0; sleep 2; done; echo "the agent did not come up" >&2; exit 1`;
 /** Starts the install in tmux on the Sprite and returns at once; it leaves ok/fail in ~/anymcp-install.status. */
 function install(env, vars) {
@@ -251,7 +255,7 @@ async function body(req) {
   return s ? JSON.parse(s) : {};
 }
 
-async function handle(req, env, cors) {
+async function handle(req, env, cors, waitUntil) {
   const u = new URL(req.url);
   const tenant = u.searchParams.get("tenant");
   const t = await tenantOf(tenant);
@@ -268,7 +272,11 @@ async function handle(req, env, cors) {
   const path = u.pathname;
 
   if (req.method === "GET" && path === "/api/agent") {
-    if (agent) return send(200, { agent: { url: agent.url, status: await status(agent) }, flow: null }, cors);
+    if (agent) {
+      // Each page load quietly brings the agent up to date.
+      waitUntil((async () => sprites(await mint(agent.assertion)).exec(agent.sprite, autoUpdate(env), { timeoutMs: 60e3 }))().catch((e) => console.error("auto-update:", e.message)));
+      return send(200, { agent: { url: agent.url, status: await status(agent) }, flow: null }, cors);
+    }
     let flow = await get(env, "flows", k);
     if (flow && flow.step !== "error" && (await lock(env, k))) {
       try {
@@ -328,11 +336,11 @@ async function handle(req, env, cors) {
   return send(404, { error: "not found" }, cors);
 }
 
-export async function onRequest({ request, env }) {
+export async function onRequest({ request, env, waitUntil }) {
   env = { ...env, PUBLIC_URL: env.PUBLIC_URL || new URL(request.url).origin };
   const cors = {};
   try {
-    return await handle(request, env, cors);
+    return await handle(request, env, cors, waitUntil);
   } catch (e) {
     console.error(request.method, new URL(request.url).pathname, e.message);
     return send(e.code >= 400 && e.code < 500 ? e.code : 500, { error: e.message }, cors);
