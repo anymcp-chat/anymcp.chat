@@ -11,7 +11,7 @@
 // Look and behaviour follow the Agent Keyboard bar (its stylesheet, minus login/sandbox/notes).
 (() => {
   const script = document.currentScript;
-  const TENANT = script.dataset.tenant;
+  const TENANT = script.dataset.tenant || location.hostname;
   const SERVICE = new URL(script.src).origin;
   const IDLE = script.dataset.label || "Whatsup?";
   const ID = "anymcp";
@@ -412,13 +412,13 @@
     const s = Math.max(0, Math.round((deadline - Date.now()) / 1000));
     return s ? `This code expires in ${s >= 60 ? `${Math.ceil(s / 60)} min` : `${s} s`}.` : "This code has expired.";
   }
-  const linkOpt = (label, url) => (/^https:\/\//.test(url || "") ? `<div class="ak-opts"><button type="button" class="ak-opt" data-href="${esc(url)}">${esc(label)}</button></div>` : "");
+  const linkOpt = (label, url, copy) => (/^https:\/\//.test(url || "") ? `<div class="ak-opts"><button type="button" class="ak-opt" data-href="${esc(url)}"${copy ? ` data-copy="${esc(copy)}"` : ""}>${esc(label)}</button></div>` : "");
   function setupHtml() {
     const f = flow, err = f.error ? `<p>${esc(f.error)}</p>` : "";
     if (f.step === "error")
       return err + (mcpToken ? `<div class="ak-opts"><button type="button" class="ak-opt" data-retry>${/Fly code expired/.test(f.error) ? "Get a new code" : "Try again"}</button></div>` : "<p>Start again from the app's settings.</p>");
     if (f.step === "fly")
-      return `<p><strong>Step 1 of 2.</strong> Your agent runs on its own computer at Fly.io. Sign in there (or create an account) and enter this code:</p><pre><code>${esc(f.userCode)}</code></pre><p class="ak-expires">${expires()}</p>${linkOpt("Open Fly.io", f.verifyUrl)}`;
+      return `<p><strong>Step 1 of 2.</strong> Your agent runs on its own computer at Fly.io. Sign in there (or create an account) and paste this code. The button copies it for you.</p><pre><code>${esc(f.userCode)}</code></pre><p class="ak-expires">${expires()}</p>${linkOpt("Copy code and open Fly.io", f.verifyUrl, f.userCode)}`;
     if (f.step === "claude" && f.loginUrl)
       return `${err}<p><strong>Step 2 of 2.</strong> Sign in to Claude, then paste the code it shows you below.</p>${linkOpt("Sign in to Claude", f.loginUrl)}`;
     return `${err}<p>${esc(f.detail || "Setting up your agent")}\u2026</p>`;
@@ -492,6 +492,7 @@
   on(list, "click", (e) => {
     const b = e.target.closest?.(".ak-opt");
     if (!b || b.disabled) return;
+    if (b.dataset.copy) navigator.clipboard?.writeText(b.dataset.copy).catch(() => {});
     if (b.dataset.href) return void window.open(b.dataset.href, "_blank", "noopener");
     if (b.hasAttribute("data-retry")) return void enable(mcpToken);
     const t = (b.dataset.send || b.textContent || "").trim();

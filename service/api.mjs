@@ -11,11 +11,52 @@ import { verifier } from "../public/runtime/jwt.mjs";
 import TENANTS from "../tenants.json" with { type: "json" };
 
 const RUNTIME = ["server.mjs", "jwt.mjs"];
-const verifiers = Object.fromEntries(Object.entries(TENANTS).map(([id, t]) => [id, verifier({ jwksUrl: t.jwksUrl, iss: t.iss, aud: t.aud })]));
 const now = () => Date.now();
 const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 const b64 = (s) => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
 const hex = (n) => [...crypto.getRandomValues(new Uint8Array(n))].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+// ---- tenants: tenants.json, else self-serve: the app's own https://<host>/.well-known/anymcp.json.
+// Serving that file proves the app controls <host>, so the only origin it gets is https://<host>.
+const HOST = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+const httpsUrl = (u) => typeof u === "string" && /^https:\/\/[^/]+/.test(u) && URL.canParse(u);
+const str = (v, max) => (typeof v === "string" ? v.slice(0, max) : undefined);
+const configs = new Map(); // host -> { at, t }, cached 5 min per isolate
+async function fetchConfig(host) {
+  const r = await fetch(`https://${host}/.well-known/anymcp.json`, { redirect: "error", signal: AbortSignal.timeout(5000), cf: { cacheTtl: 300 } });
+  const text = r.ok ? await r.text() : "";
+  if (!text || text.length > 2e4) return null;
+  const c = JSON.parse(text);
+  if (!httpsUrl(c.mcpUrl) || !httpsUrl(c.jwksUrl)) return null;
+  return {
+    name: str(c.name, 40) || host,
+    mcpUrl: c.mcpUrl,
+    mcpName: /^[a-z0-9_-]{1,32}$/.test(c.mcpName) ? c.mcpName : "app",
+    jwksUrl: c.jwksUrl,
+    iss: str(c.iss, 300),
+    aud: str(c.aud, 300),
+    origins: [`https://${host}`],
+    confirm: Array.isArray(c.confirm) ? c.confirm.filter((x) => typeof x === "string").slice(0, 50) : [],
+    model: ["sonnet", "haiku", "opus"].includes(c.model) ? c.model : "sonnet",
+    maxBudgetUsd: String(Math.min(Math.max(Number(c.maxBudgetUsd) || 1, 0.1), 2)), // the user's own Claude pays
+    instructions: str(c.instructions, 4000) ?? "",
+  };
+}
+async function tenantOf(id) {
+  if (Object.hasOwn(TENANTS, id)) return TENANTS[id];
+  if (!HOST.test(id ?? "")) return null;
+  const hit = configs.get(id);
+  if (hit && now() - hit.at < 300e3) return hit.t;
+  const t = await fetchConfig(id).catch(() => null);
+  configs.set(id, { at: now(), t });
+  return t;
+}
+const verifiers = new Map();
+const verify = (t, token) => {
+  const k = `${t.jwksUrl} ${t.iss} ${t.aud}`;
+  if (!verifiers.has(k)) verifiers.set(k, verifier({ jwksUrl: t.jwksUrl, iss: t.iss, aud: t.aud }));
+  return verifiers.get(k)(token);
+};
 
 // ---- storage: D1 tables agents/flows (key "<tenant>:<sub>", sealed JSON) and hits (rate limit) ----
 let ready = null;
@@ -71,8 +112,7 @@ async function api(flow) {
 }
 
 /** Advance `flow` by one short step. Returns "done" when the agent is installed. */
-async function advance(env, flow) {
-  const t = TENANTS[flow.tenant];
+async function advance(env, flow, t) {
   switch (flow.step) {
     case "starting": {
       const { claim, claim_token } = await register(flow.email);
@@ -100,7 +140,15 @@ async function advance(env, flow) {
       return to(flow, "claude", "starting Claude sign-in");
     }
     case "claude": {
-      if (flow.loginUrl) return; // waiting for the user's code (POST /api/claude)
+      if (flow.loginUrl) {
+        // Waiting for the user's code (POST /api/claude). Checking the login keeps the Sprite awake,
+        // and if the Sprite stopped anyway (losing the login), start a new one.
+        const { out } = await (await api(flow)).exec(flow.sprite, "tmux has-session -t ak-login 2>/dev/null && echo up; true", { timeoutMs: 30e3 });
+        if (out.includes("up")) return;
+        await claudeLoginStart(await api(flow), flow.sprite);
+        flow.loginUrl = null;
+        return to(flow, "claude", "starting a new Claude sign-in", "The Claude sign-in timed out, so here's a new link.");
+      }
       const url = await claudeLoginUrl(await api(flow), flow.sprite);
       if (url) return Object.assign(flow, { loginUrl: url, detail: "" });
       if (now() - flow.since > 90e3) throw new Error("Claude's sign-in link did not appear on the Sprite.");
@@ -206,13 +254,13 @@ async function body(req) {
 async function handle(req, env, cors) {
   const u = new URL(req.url);
   const tenant = u.searchParams.get("tenant");
-  if (!Object.hasOwn(TENANTS, tenant)) return send(404, { error: "unknown tenant" });
-  const t = TENANTS[tenant];
+  const t = await tenantOf(tenant);
+  if (!t) return send(404, { error: "unknown tenant: no valid https://<host>/.well-known/anymcp.json" });
   const origin = req.headers.get("origin");
   if (origin && t.origins.includes(origin))
     Object.assign(cors, { "access-control-allow-origin": origin, vary: "origin", "access-control-allow-headers": "authorization, content-type", "access-control-allow-methods": "GET, POST" });
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
-  const claims = await verifiers[tenant]((req.headers.get("authorization") ?? "").replace(/^Bearer /i, ""));
+  const claims = await verify(t, (req.headers.get("authorization") ?? "").replace(/^Bearer /i, ""));
   if (!claims) return send(401, { error: "unauthorized" }, cors);
   await init(env.DB);
   const k = `${tenant}:${claims.sub}`;
@@ -224,7 +272,7 @@ async function handle(req, env, cors) {
     let flow = await get(env, "flows", k);
     if (flow && flow.step !== "error" && (await lock(env, k))) {
       try {
-        const done = await advance(env, flow).catch((e) => void to(flow, "error", "", e.message));
+        const done = await advance(env, flow, t).catch((e) => void to(flow, "error", "", e.message));
         if (done === "done") {
           const { tenant, sub, email, sprite, url, connection, assertion } = flow;
           await put(env, "agents", k, { tenant, sub, email, sprite, url, connection, assertion, createdAt: new Date().toISOString() });
@@ -246,7 +294,7 @@ async function handle(req, env, cors) {
     if (typeof mcpToken !== "string" || !mcpToken) return send(400, { error: "mcpToken is required" }, cors);
     if (!claims.email) return send(400, { error: "the session has no email" }, cors);
     if (await limited(env, req.headers.get("cf-connecting-ip") ?? "unknown")) return send(429, { error: "too many attempts, try again later" }, cors);
-    const flow = to({ tenant, sub: claims.sub, email: claims.email, mcpToken, sprite: `anymcp-${tenant}-${hex(4)}` }, "starting", "getting a Fly code");
+    const flow = to({ tenant, sub: claims.sub, email: claims.email, mcpToken, sprite: `anymcp-${tenant.replace(/[^a-z0-9]+/g, "-").slice(0, 30)}-${hex(4)}` }, "starting", "getting a Fly code");
     await put(env, "flows", k, flow);
     return send(200, { flow: flowView(flow) }, cors);
   }
@@ -260,7 +308,12 @@ async function handle(req, env, cors) {
       await claudeLoginSubmit(await api(flow), flow.sprite, code, flow.creds);
       to(flow, "connector", "signing in to Claude");
     } catch (e) {
-      to(flow, "error", "", e.message);
+      console.error("claude submit:", e.message);
+      // Most likely the login on the Sprite is gone: start a new one instead of failing the whole setup.
+      await claudeLoginStart(await api(flow), flow.sprite).then(
+        () => ((flow.loginUrl = null), to(flow, "claude", "starting a new Claude sign-in", "That code didn't go through, so here's a new Claude link. Sign in again and paste the new code.")),
+        () => to(flow, "error", "", e.message),
+      );
     } finally {
       await put(env, "flows", k, flow);
       await unlock(env, k);

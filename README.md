@@ -11,7 +11,7 @@ Everything is one Cloudflare Pages project (`wrangler.toml`): static files in `p
 - `public/runtime/server.mjs`: runs on the user's Sprite (each Sprite downloads it from here). A small HTTP + SSE server, with no dependencies, that drives `claude -p` with the MCP as its only tools. The env it needs is listed at the top of the file.
 - `public/runtime/jwt.mjs`: checks a SaaS session JWT against its JWKS with WebCrypto (shared by the runtime and the service).
 - `service/api.mjs` (served at `/api/*` by `functions/api/[[path]].js`): turns a user's agent on and off. Setup is a state machine in D1: each check-in from the bar advances it by one short step, and the slow parts (Claude's sign-in, the install) run in tmux on the user's Sprite. Rows are sealed with AES-256-GCM. `fly.mjs` and `claude.mjs` come from agent-keyboard-cloud.
-- `tenants.json`: one entry per SaaS (MCP, JWKS, origins, confirm list, model, instructions).
+- `tenants.json`: hand-made tenants (MCP, JWKS, origins, confirm list, model, instructions). Any other tenant is a hostname: the service reads `https://<host>/.well-known/anymcp.json` (format in `public/skill.md`, the setup guide agents follow), and that tenant's only origin is `https://<host>`.
 
 ## Deploy
 - D1 database bound as `DB` (its id in `wrangler.toml`; tables are created on first use).
@@ -38,6 +38,7 @@ Tools in `CONFIRM_TOOLS` are blocked unless the user's message starts with "Yes"
 <script>window.anymcp = { token: async () => "<the user's session JWT>" };</script>
 <script src="https://anymcp.chat/bar.js" data-tenant="minmax" defer></script>
 ```
+`data-tenant` defaults to the page's hostname (a self-serve tenant).
 Optional: `data-label` (idle text, default "Whatsup?"), `data-theme="light|dark"` (default: the opposite of the page's background, like Agent Keyboard), `data-accent="#hex"` (default: picked from the page's `--brand`/`--primary`/`--accent` or `theme-color`).
 - The bar stays hidden until the user has an agent or is setting one up.
 - `anymcp.enable(mcpToken)` starts setup and opens the panel. Call it from the app's "Enable agent" control.
