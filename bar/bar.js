@@ -17,7 +17,7 @@
 
   let agent = null, flow = null, flowKey = "", mcpToken = null;
   let history = [], busy = false, live = null, view = "chat", isOpen = false, docked = 0, myMargin = null;
-  let pollT = 0, convT = 0, lastPill = -1;
+  let pollT = 0, convT = 0, lastPill = -1, deadline = 0;
 
   // ---- markdown (escaped first; links only http/https) ----
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -153,6 +153,7 @@ textarea,input{flex:1;min-width:0;resize:none;border:1px solid var(--line);borde
         console.warn("anymcp:", e.message);
       }
     }
+    setDeadline();
     dispatchEvent(new CustomEvent("anymcp:status", { detail: { on: !!agent, setup: flow?.step ?? null } }));
     if (!agent && flow && flow.step !== "error") pollT = setTimeout(refresh, 3000);
     if (agent && !had) {
@@ -169,6 +170,7 @@ textarea,input{flex:1;min-width:0;resize:none;border:1px solid var(--line);borde
     agent = null;
     try {
       ({ flow } = await svc("/api/enable", { mcpToken }));
+      setDeadline();
       pollT = setTimeout(refresh, 3000);
     } catch (e) {
       flow = { step: "error", error: e.message };
@@ -238,14 +240,19 @@ textarea,input{flex:1;min-width:0;resize:none;border:1px solid var(--line);borde
   }
 
   // ---- render ----
+  const setDeadline = () => flow?.expiresIn != null && (deadline = Date.now() + flow.expiresIn * 1000);
+  function expires() {
+    const s = Math.max(0, Math.round((deadline - Date.now()) / 1000));
+    return s ? `This code expires in ${s >= 60 ? `${Math.ceil(s / 60)} min` : `${s} s`}.` : "This code has expired.";
+  }
   function setupHtml() {
     const f = flow;
     const err = f.error ? `<p class="err">${esc(f.error)}</p>` : "";
     if (f.step === "error")
-      return err + (mcpToken ? `<div class="row"><button type="button" class="btn retry">Try again</button></div>` : `<p class="mute">Start again from the app's settings.</p>`);
+      return err + (mcpToken ? `<div class="row"><button type="button" class="btn retry">${/Fly code expired/.test(f.error) ? "Get a new code" : "Try again"}</button></div>` : `<p class="mute">Start again from the app's settings.</p>`);
     if (f.step === "fly")
       return `<p><b>Step 1 of 2.</b> Your agent runs on its own computer at Fly.io. Sign in there (or create an account) and enter this code:</p>
-<p><code style="font-size:18px">${esc(f.userCode)}</code></p><div class="row"><a class="btn" href="${href(f.verifyUrl)}" target="_blank" rel="noopener">Open Fly.io</a></div>`;
+<p><code style="font-size:18px">${esc(f.userCode)}</code></p><p class="mute expires">${expires()}</p><div class="row"><a class="btn" href="${href(f.verifyUrl)}" target="_blank" rel="noopener">Open Fly.io</a></div>`;
     if (f.step === "claude" && f.loginUrl)
       return `${err}<p><b>Step 2 of 2.</b> Sign in to Claude, then paste the code it shows you here.</p>
 <div class="row"><a class="btn" href="${href(f.loginUrl)}" target="_blank" rel="noopener">Sign in to Claude</a></div>
@@ -265,7 +272,7 @@ textarea,input{flex:1;min-width:0;resize:none;border:1px solid var(--line);borde
     form.hidden = !chat;
     if (setup) {
       // Re-render only when the step changes, so a half-typed code isn't wiped by polling.
-      const key = JSON.stringify(flow);
+      const key = JSON.stringify({ ...flow, expiresIn: 0 });
       if (key !== flowKey || !body.querySelector(".setup")) body.innerHTML = `<div class="setup">${setupHtml()}</div>`;
       flowKey = key;
       return;
@@ -429,6 +436,10 @@ textarea,input{flex:1;min-width:0;resize:none;border:1px solid var(--line);borde
     clearTimeout(pollT);
     pollT = setTimeout(refresh, 3000);
   });
+  setInterval(() => {
+    const el = body.querySelector(".expires");
+    if (el) el.textContent = expires();
+  }, 1000);
   wide.addEventListener("change", layout);
   new ResizeObserver(() => firePill()).observe(pill);
 

@@ -48,16 +48,20 @@ function open(s) {
 // ---- the enable flow (in memory: one machine stays up) ----
 const flows = new Map(); // key → { step, detail, error, userCode, verifyUrl, loginUrl, url, ... }
 const step = (flow, s, extra = {}) => Object.assign(flow, { step: s, detail: "", error: null }, extra);
-const flowView = (f) => f && { step: f.step, detail: f.detail, error: f.error, userCode: f.userCode, verifyUrl: f.verifyUrl, loginUrl: f.loginUrl };
+const flowView = (f) =>
+  f && {
+    step: f.step, detail: f.detail, error: f.error, userCode: f.userCode, verifyUrl: f.verifyUrl, loginUrl: f.loginUrl,
+    expiresIn: f.step === "fly" ? Math.max(0, Math.round((f.expiresAt - Date.now()) / 1000)) : undefined, // seconds, so client clocks don't matter
+  };
 
 async function runFly(flow) {
   try {
     const reg = await register(flow.email);
-    step(flow, "fly", { userCode: reg.claim.user_code, verifyUrl: reg.claim.verification_uri_complete ?? reg.claim.verification_uri });
     const until = Date.now() + (reg.claim.expires_in ?? 600) * 1000;
+    step(flow, "fly", { userCode: reg.claim.user_code, verifyUrl: reg.claim.verification_uri_complete ?? reg.claim.verification_uri, expiresAt: until });
     let creds = null;
     while (!creds) {
-      if (Date.now() > until) throw new Error("The Fly code expired. Start again.");
+      if (Date.now() > until) throw new Error("The Fly code expired before it was approved.");
       await new Promise((r) => setTimeout(r, Math.max(5, reg.claim.interval ?? 5) * 1000));
       creds = await pollClaim(reg.claim_token);
     }
