@@ -7,7 +7,7 @@ Spec: the "anymcp spec" note on lingxiao.io's Agent Keyboard. First SaaS: minmax
 ## Layout
 Everything is one Cloudflare Pages project (`wrangler.toml`): static files in `public/`, the service as Pages Functions.
 - `public/index.html`: the landing page.
-- `public/bar.js`: the chat bar the SaaS embeds. No dependencies or build. It also shows the enable steps and the agent's settings, and follows [agentbar.md](https://github.com/anymcp-chat/agentbar.md) v0.1.
+- `public/bar.js`: the chat bar the SaaS embeds. No dependencies or build. It looks and works like the Agent Keyboard bar (its stylesheet is inlined, minus login, sandboxes and notes): photos (pick, paste or drop, up to 4, shrunk to 1600px JPEG), dictation with the browser's speech recognition ("over and out" sends), messages queued while the agent works, and the settings menu (Stop, Restart, Refresh, Update, Turn off). It also shows the enable steps, and follows [agentbar.md](https://github.com/anymcp-chat/agentbar.md) v0.1.
 - `public/runtime/server.mjs`: runs on the user's Sprite (each Sprite downloads it from here). A small HTTP + SSE server, with no dependencies, that drives `claude -p` with the MCP as its only tools. The env it needs is listed at the top of the file.
 - `public/runtime/jwt.mjs`: checks a SaaS session JWT against its JWKS with WebCrypto (shared by the runtime and the service).
 - `service/api.mjs` (served at `/api/*` by `functions/api/[[path]].js`): turns a user's agent on and off. Setup is a state machine in D1: each check-in from the bar advances it by one short step, and the slow parts (Claude's sign-in, the install) run in tmux on the user's Sprite. Rows are sealed with AES-256-GCM. `fly.mjs` and `claude.mjs` come from agent-keyboard-cloud.
@@ -20,7 +20,7 @@ Everything is one Cloudflare Pages project (`wrangler.toml`): static files in `p
 
 ## Runtime API
 All routes except `/health` need `Authorization: Bearer <the user's SaaS session JWT>` (checked against the SaaS's JWKS; `sub` must be the Sprite's user).
-- `POST /messages {text}` → SSE frames: `text` (delta), `tool` {name}, `changed` {tool} (a write tool succeeded), then `done` {text} or `error` {error}. One turn at a time (409 when busy).
+- `POST /messages {text, images?: [{type, data}]}` (up to 4 base64 photos) → SSE frames: `text` (delta), `tool` {name}, `changed` {tool} (a write tool succeeded), then `done` {text} or `error` {error}. One turn at a time (409 when busy).
 - `GET /conversation` → `{history, busy}`
 - `POST /cancel`, `POST /restart` (new session, clears history)
 - `GET /health`
@@ -36,8 +36,9 @@ Tools in `CONFIRM_TOOLS` are blocked unless the user's message starts with "Yes"
 ## Embedding the bar
 ```html
 <script>window.anymcp = { token: async () => "<the user's session JWT>" };</script>
-<script src="https://anymcp.chat/bar.js" data-tenant="minmax" data-label="Agent" defer></script>
+<script src="https://anymcp.chat/bar.js" data-tenant="minmax" defer></script>
 ```
+Optional: `data-label` (idle text, default "Whatsup?"), `data-theme="light|dark"` (default: the opposite of the page's background, like Agent Keyboard), `data-accent="#hex"` (default: picked from the page's `--brand`/`--primary`/`--accent` or `theme-color`).
 - The bar stays hidden until the user has an agent or is setting one up.
 - `anymcp.enable(mcpToken)` starts setup and opens the panel. Call it from the app's "Enable agent" control.
 - `anymcp.refresh()` re-checks the agent after sign-in or sign-out (or after setting `anymcp.token` late). `anymcp.open()` opens the panel.

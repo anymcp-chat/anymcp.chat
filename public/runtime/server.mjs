@@ -73,12 +73,12 @@ const note = () =>
   ].filter(Boolean).join(" ");
 
 let child = null;
-function runTurn(text, send) {
+function runTurn(text, images, send) {
   const confirmed = /^yes\b/i.test(text.trim());
   const sessionArgs = state.session ? ["--resume", state.session] : ["--session-id", (state.session = crypto.randomUUID())];
   const args = [
-    "-p", text, ...sessionArgs,
-    "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+    "-p", ...sessionArgs,
+    "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
     "--mcp-config", MCP_CFG, "--strict-mcp-config",
     "--tools", "", "--setting-sources", "",
     "--allowedTools", `mcp__${MCP}__*`,
@@ -89,8 +89,11 @@ function runTurn(text, send) {
   ];
   const { MCP_TOKEN, ...env } = E; // the CLI reads the token from mcp.json, not env
   return new Promise((resolve) => {
-    const c = (child = spawn("claude", args, { cwd: WORK, env, stdio: ["ignore", "pipe", "pipe"] }));
-    const names = new Map();
+    const c = (child = spawn("claude", args, { cwd: WORK, env, stdio: ["pipe", "pipe", "pipe"] }));
+    // The message goes in on stdin so it can carry photos.
+    const content = [...images.map((i) => ({ type: "image", source: { type: "base64", media_type: i.type, data: i.data } })), ...(text ? [{ type: "text", text }] : [])];
+    c.stdin.end(JSON.stringify({ type: "user", message: { role: "user", content } }) + "\n");
+    const names = new Map(), tools = [];
     let buf = "", err = "", result = null;
     c.stderr.on("data", (d) => (err += d).length > 4000 && (err = err.slice(-4000)));
     c.stdout.on("data", (d) => {
@@ -107,6 +110,7 @@ function runTurn(text, send) {
             if (b.type !== "tool_use") continue;
             const name = String(b.name).replace(`mcp__${MCP}__`, "");
             names.set(b.id, name);
+            tools.push(name);
             send({ type: "tool", name });
           }
         } else if (ev.type === "user") {
@@ -119,29 +123,29 @@ function runTurn(text, send) {
     });
     c.on("close", (code) => {
       child = null;
-      resolve({ result, code, err });
+      resolve({ result, code, err, tools });
     });
   });
 }
 
-async function turn(text, send) {
-  let r = await runTurn(text, send);
+async function turn(text, images, send) {
+  let r = await runTurn(text, images, send);
   if (!r.result && /No conversation found/i.test(r.err)) {
     state.session = null; // the CLI lost the session: start a new one
-    r = await runTurn(text, send);
+    r = await runTurn(text, images, send);
   }
   if (!r.result || r.result.is_error) {
     console.error("turn failed:", r.code, r.err.slice(-500));
-    return { error: r.result?.result || "The agent stopped unexpectedly. Try again." };
+    return { tools: r.tools, error: r.result?.result || "The agent stopped unexpectedly. Try again." };
   }
-  return { reply: r.result.result ?? "" };
+  return { tools: r.tools, reply: r.result.result ?? "" };
 }
 
 // ---- HTTP ----
 const json = (res, status, body) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
 async function readBody(req) {
   let s = "";
-  for await (const c of req) if ((s += c).length > 20_000) throw new Error("too large");
+  for await (const c of req) if ((s += c).length > 12_000_000) throw new Error("too large");
   return JSON.parse(s || "{}");
 }
 
@@ -174,18 +178,22 @@ http
         return json(res, 200, { ok: true });
       }
       if (req.method === "POST" && url.pathname === "/messages") {
-        const text = String((await readBody(req)).text ?? "").trim().slice(0, 8000);
-        if (!text) return json(res, 400, { error: "empty message" });
+        const body = await readBody(req);
+        const text = String(body.text ?? "").trim().slice(0, 8000);
+        // Up to 4 photos, base64, already shrunk by the bar.
+        const images = (Array.isArray(body.images) ? body.images : []).slice(0, 4)
+          .filter((i) => /^image\/(jpeg|png|gif|webp)$/.test(i?.type) && typeof i.data === "string" && i.data.length < 3_000_000);
+        if (!text && !images.length) return json(res, 400, { error: "empty message" });
         if (child) return json(res, 409, { error: "busy" });
-        state.history.push({ role: "user", text, ts: Date.now() });
+        state.history.push({ role: "user", text, ...(images.length ? { photos: images.length } : {}), ts: Date.now() });
         save();
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
         // The turn finishes (and lands in history) even if the page goes away.
         const send = (f) => res.writableEnded || res.write(`data: ${JSON.stringify(f)}\n\n`);
         const ping = setInterval(() => res.writableEnded || res.write(": ping\n\n"), 15_000);
-        const out = await turn(text, send);
+        const out = await turn(text, images, send);
         clearInterval(ping);
-        state.history.push({ role: "assistant", text: out.reply ?? "", error: out.error, ts: Date.now() });
+        state.history.push({ role: "assistant", text: out.reply ?? "", tools: out.tools, error: out.error, ts: Date.now() });
         save();
         send(out.error ? { type: "error", error: out.error } : { type: "done", text: out.reply });
         return res.end();
