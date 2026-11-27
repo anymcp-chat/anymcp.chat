@@ -11,3 +11,12 @@ PUBLIC_URL = "https://anymcp.chat"
 binding = "DB"
 database_name = "anymcp"
 database_id = "c764a181-9cf9-44cb-a538-dc0b08ef1ade"
+
+# Preview branches get their own database so tests never touch live data.
+[env.preview.vars]
+PUBLIC_URL = "https://anymcp.chat"
+
+[[env.preview.d1_databases]]
+binding = "DB"
+database_name = "anymcp-preview"
+database_id = "ed003eaf-30d0-42cf-ab50-8df20e6ba33c"
