@@ -331,9 +331,9 @@ async function handle(req, env, cors, waitUntil) {
     const mcpToken = typeof given === "string" && given ? given : running?.mcpToken; // a retry after a reload reuses it
     if (!mcpToken) return send(400, { error: "mcpToken is required" }, cors);
     if (!claims.email) return send(400, { error: "the session has no email" }, cors);
-    if (await limited(env, req.headers.get("cf-connecting-ip") ?? "unknown")) return send(429, { error: "too many setup attempts from this network in the last hour, try again later" }, cors);
-    if (!(await lock(env, k))) return send(409, { error: "busy, try again in a moment" }, cors);
+    if (!(await lock(env, k))) return send(409, { error: "busy, try again in a moment" }, cors); // before the limit: the bar retries "busy"
     try {
+      if (await limited(env, req.headers.get("cf-connecting-ip") ?? "unknown")) return send(429, { error: "too many setup attempts from this network in the last hour, try again later" }, cors);
       const fly = running?.assertion && (await mint(running.assertion).catch(() => null));
       // A failed setup keeps its Fly sign-in and Sprite: retry from the Sprite step without asking for Fly again.
       if (fly && !newFly) {
