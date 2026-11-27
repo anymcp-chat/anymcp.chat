@@ -4,7 +4,7 @@
 // (Claude's sign-in, the install) run in tmux on the user's Sprite and leave a file we check.
 // Rows are sealed with AES-256-GCM (they hold the user's Fly assertion and MCP token).
 //
-// Bindings: DB (D1). Secrets/vars: CLOUD_KEY (64 hex chars), PUBLIC_URL (https://anymcp.chat).
+// Bindings: DB (D1). Secrets/vars: CLOUD_KEY (64 hex chars), PUBLIC_URL (https://anymcp.chat; defaults to the request's origin).
 import { mint, pollClaim, register, sprites } from "./fly.mjs";
 import { claudeConnection, claudeLoginStart, claudeLoginSubmit, claudeLoginUrl } from "./claude.mjs";
 import { verifier } from "../public/runtime/jwt.mjs";
@@ -151,8 +151,8 @@ function runtimeEnv(flow, t) {
   };
 }
 
-// Download the runtime from PUBLIC_URL and (re)start the service on the Sprite.
-const base = (env) => (env.PUBLIC_URL ?? "https://anymcp.chat").replace(/\/$/, "");
+// Download the runtime from PUBLIC_URL (else the deploy serving this request) and (re)start the service on the Sprite.
+const base = (env) => env.PUBLIC_URL.replace(/\/$/, "");
 const download = (env) => RUNTIME.map((f) => `curl -fsSL ${shq(`${base(env)}/runtime/${f}`)} -o ~/anymcp/app/${f}`).join(" && ");
 const health = `for _ in $(seq 30); do curl -sf localhost:8080/health >/dev/null && exit 0; sleep 2; done; echo "the agent did not come up" >&2; exit 1`;
 /** Starts the install in tmux on the Sprite and returns at once; it leaves ok/fail in ~/anymcp-install.status. */
@@ -276,6 +276,7 @@ async function handle(req, env, cors) {
 }
 
 export async function onRequest({ request, env }) {
+  env = { ...env, PUBLIC_URL: env.PUBLIC_URL || new URL(request.url).origin };
   const cors = {};
   try {
     return await handle(request, env, cors);
