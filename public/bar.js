@@ -958,7 +958,10 @@
   }
   // Docked on wide screens (the page moves over), full screen with the page locked on small ones.
   const html = document.documentElement.style;
-  let docked = "", dockT = null, lockY = null;
+  // On app-shell pages (no page scroll), fixed elements ignore the margin; a transform on <html> keeps them in.
+  // Re-applied when the move ends, in case another bar's undock cleared it meanwhile.
+  let docked = "", dockT = null, lockY = null, shell = false;
+  const hold = () => Object.assign(html, docked ? { width: "auto", ...(shell && { height: "100%", transform: "translateX(0)" }) } : html.marginRight ? {} : { width: "", height: "", transform: "" }); // another bar docked: leave it
   function dock(animate = true) {
     host.classList.toggle("ak-docked", wide.matches);
     const w = expanded && wide.matches ? `${overlay.offsetWidth}px` : "";
@@ -966,10 +969,15 @@
       const cs = getComputedStyle(overlay), d = (animate && parseFloat(cs.getPropertyValue(expanded ? "--panel-open-dur" : "--panel-close-dur")) * 1000) || 0;
       clearTimeout(dockT);
       html.transition = d ? `margin-right ${d}ms ${cs.getPropertyValue("--panel-ease")}` : "";
+      if (w && !docked) {
+        const e = document.scrollingElement ?? document.documentElement, hidden = (el) => getComputedStyle(el).overflowY === "hidden";
+        shell = !(e.scrollHeight > e.clientHeight) || hidden(document.documentElement) || hidden(document.body);
+      }
       if (w || html.marginRight === docked) html.marginRight = w;
       docked = w;
+      if (w) hold();
       dispatchEvent(new CustomEvent("agentbar:dock", { detail: { id: ID, width: w ? overlay.offsetWidth : 0 } }));
-      dockT = setTimeout(() => (html.transition = ""), d);
+      dockT = setTimeout(() => ((html.transition = ""), hold()), d);
     }
     const s = document.body.style;
     if (expanded && !wide.matches) {
