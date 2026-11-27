@@ -95,7 +95,7 @@ const unlock = (env, k) => env.DB.prepare("UPDATE flows SET lock = 0 WHERE key =
 async function limited(env, ip) {
   await env.DB.prepare("DELETE FROM hits WHERE at < ?").bind(now() - 3600e3).run();
   await env.DB.prepare("INSERT INTO hits (ip, at) VALUES (?, ?)").bind(ip, now()).run();
-  return (await env.DB.prepare("SELECT COUNT(*) AS n FROM hits WHERE ip = ?").bind(ip).first()).n > 5;
+  return (await env.DB.prepare("SELECT COUNT(*) AS n FROM hits WHERE ip = ?").bind(ip).first()).n > 20;
 }
 
 // ---- the setup flow ----
@@ -331,7 +331,7 @@ async function handle(req, env, cors, waitUntil) {
     const mcpToken = typeof given === "string" && given ? given : running?.mcpToken; // a retry after a reload reuses it
     if (!mcpToken) return send(400, { error: "mcpToken is required" }, cors);
     if (!claims.email) return send(400, { error: "the session has no email" }, cors);
-    if (await limited(env, req.headers.get("cf-connecting-ip") ?? "unknown")) return send(429, { error: "too many attempts, try again later" }, cors);
+    if (await limited(env, req.headers.get("cf-connecting-ip") ?? "unknown")) return send(429, { error: "too many setup attempts from this network in the last hour, try again later" }, cors);
     if (!(await lock(env, k))) return send(409, { error: "busy, try again in a moment" }, cors);
     try {
       const fly = running?.assertion && (await mint(running.assertion).catch(() => null));
