@@ -1093,6 +1093,7 @@
     if (!id || id === ID) return;
     if (!below.has(id)) above.add(id);
     firePill();
+    if (docked) dispatchEvent(new CustomEvent("agentbar:dock", { detail: { id: ID, width: overlay.offsetWidth } }));
   });
   addEventListener("agentbar:pill", (e) => {
     const d = e.detail;
@@ -1119,6 +1120,8 @@
   document.body.append(host);
   if (host.showPopover) (host.popover = "manual"), host.showPopover();
   dispatchEvent(new CustomEvent("agentbar:hello", { detail: { id: ID } }));
+  // A bar that docked before we loaded won't fire agentbar:dock again; its margin on <html> says how wide it is.
+  if (parseFloat(html.marginRight) > 0) host.style.setProperty("--ak-aside", html.marginRight);
   on(window, "pagehide", () => {
     try {
       expanded ? sessionStorage.setItem(KEY("open"), "1") : sessionStorage.removeItem(KEY("open"));
