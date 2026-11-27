@@ -99,12 +99,20 @@ async function limited(env, ip) {
 }
 
 // ---- the setup flow ----
+// Each app's Sprites are anymcp-<app>--<id>; "--" keeps one app's prefix (the Claude connector's policy) from
+// matching another's (anymcp-minmax-- vs anymcp-minmax-staging--). Older Sprites used a single "-".
+const slug = (tenant) => tenant.replace(/[^a-z0-9]+/g, "-").slice(0, 30);
+const prefix = (tenant) => `anymcp-${slug(tenant)}--`;
+const spriteName = (tenant) => prefix(tenant) + hex(4);
+const isApps = (tenant, name) => new RegExp(`^anymcp-${slug(tenant)}-{1,2}[0-9a-f]{8}$`).test(name);
 const to = (flow, step, detail = "", error = null) => Object.assign(flow, { step, detail, error, since: now() });
 const flowView = (f) =>
   f && {
     step: f.step, detail: f.detail, error: f.error,
     ...(f.step === "fly" && { userCode: f.userCode, verifyUrl: f.verifyUrl, expiresIn: Math.max(0, Math.round((f.expiresAt - now()) / 1000)) }), // seconds, so client clocks don't matter
     ...(f.step === "claude" && { loginUrl: f.loginUrl }),
+    ...(f.step === "error" && { canRetry: !!f.mcpToken, savedFly: !!f.assertion }),
+    ...(f.step === "install" && { reused: !!f.reused }),
   };
 async function api(flow) {
   if (!flow.creds || now() - flow.credsAt > 3600e3) Object.assign(flow, { creds: await mint(flow.assertion), credsAt: now() });
@@ -137,18 +145,18 @@ async function advance(env, flow, t) {
       await s.setPublic(flow.sprite); // the runtime checks every request's JWT itself
       flow.url = sprite.url.replace(/\/$/, "");
       // Remove the Sprites earlier failed setups for this app left behind.
-      const mine = new RegExp(`^${flow.sprite.slice(0, -8)}[0-9a-f]{8}$`);
-      for (const x of await s.list(flow.sprite.slice(0, -8)).catch(() => [])) if (mine.test(x.name) && x.name !== flow.sprite) await s.remove(x.name).catch(() => {});
-      // One Claude connector serves all the user's anymcp-* Sprites (as Agent Keyboard's does its ak-* ones):
-      // reuse it and skip the sign-in; other anymcp connectors (left by earlier setups) go.
-      const ours = (await s.connections().catch(() => [])).filter((c) => (c.access_policy?.name_prefix ?? c.name?.replace(/^anthropic-/, "") ?? "").startsWith("anymcp-"));
-      const keep = ours.find((c) => c.access_policy?.name_prefix === "anymcp-") ?? ours.at(-1);
-      for (const c of ours) if (c !== keep && mine.test(c.access_policy?.name_prefix ?? "")) await s.removeConnection(c.id).catch(() => {});
+      const P = prefix(flow.tenant), mine = (n) => isApps(flow.tenant, n ?? "");
+      for (const x of await s.list(`anymcp-${slug(flow.tenant)}-`).catch(() => [])) if (mine(x.name) && x.name !== flow.sprite) await s.remove(x.name).catch(() => {});
+      // Each app has one Claude connector in the user's Fly account, for its Sprites only (policy P), as Agent
+      // Keyboard has for its ak-* ones: reuse it and skip the sign-in. The app's older per-Sprite ones go.
+      const ours = (await s.connections().catch(() => [])).filter((c) => c.access_policy?.name_prefix === P || mine(c.access_policy?.name_prefix));
+      const keep = flow.newClaude ? null : (ours.filter((c) => c.access_policy?.name_prefix === P).at(-1) ?? ours.at(-1));
+      for (const c of ours) if (c !== keep && mine(c.access_policy?.name_prefix)) await s.removeConnection(c.id).catch(() => {});
       if (keep) {
-        if (keep.access_policy?.name_prefix !== "anymcp-") await s.setPolicy(keep.id, "anymcp-");
-        flow.connection = keep.id;
+        if (keep.access_policy?.name_prefix !== P) await s.setPolicy(keep.id, P);
+        Object.assign(flow, { connection: keep.id, reused: true });
         await s.exec(flow.sprite, install(env, runtimeEnv(flow, t)), { timeoutMs: 30e3 });
-        return to(flow, "install", "installing the agent");
+        return to(flow, "install", "installing the agent with your saved Claude sign-in");
       }
       await claudeLoginStart(s, flow.sprite);
       return to(flow, "claude", "starting Claude sign-in");
@@ -179,7 +187,10 @@ async function advance(env, flow, t) {
         return to(flow, "claude", "starting Claude sign-in", r?.error ?? "Claude sign-in took too long. Try again.");
       }
       flow.connection = r.id;
-      await s.setPolicy(r.id, "anymcp-"); // shared by the user's anymcp-* Sprites
+      const P = prefix(flow.tenant);
+      await s.setPolicy(r.id, P); // shared by this app's Sprites
+      // A new Claude account replaces the app's old connector (setup only runs while the app has no agent).
+      if (flow.newClaude) for (const c of await s.connections().catch(() => [])) if (c.id !== r.id && c.access_policy?.name_prefix === P) await s.removeConnection(c.id).catch(() => {});
       await s.exec(flow.sprite, install(env, runtimeEnv(flow, t)), { timeoutMs: 30e3 });
       return to(flow, "install", "installing the agent");
     }
@@ -249,8 +260,8 @@ async function act(env, k, agent, action) {
   else if (action === "update") await s.exec(agent.sprite, `${download(env)} && sprite-env services restart anymcp && ${health}`, { timeoutMs: 90e3 });
   else if (action === "delete") {
     await s.remove(agent.sprite).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
-    // The Claude connector is shared by the user's anymcp-* Sprites: it goes with the last one.
-    if (!(await s.list("anymcp-")).some((x) => x.name !== agent.sprite))
+    // The app's Claude connector is shared by its Sprites: it goes with the last one.
+    if (!(await s.list(`anymcp-${slug(agent.tenant)}-`)).some((x) => isApps(agent.tenant, x.name) && x.name !== agent.sprite))
       await s.removeConnection(agent.connection).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
     await put(env, "agents", k, null);
   } else throw Object.assign(new Error("unknown action"), { code: 400 });
@@ -312,22 +323,32 @@ async function handle(req, env, cors, waitUntil) {
     return send(200, { agent: null, flow: flowView(flow) }, cors);
   }
   if (req.method === "POST" && path === "/api/enable") {
-    const { mcpToken } = await body(req);
+    // fly: sign in to Fly again (maybe another account). claude: sign in to Claude again instead of reusing the connector.
+    const { mcpToken: given, fly: newFly, claude: newClaude } = await body(req);
     if (agent) return send(409, { error: "the agent is already on" }, cors);
     const running = await get(env, "flows", k);
-    if (running && running.step !== "error") return send(200, { flow: flowView(running) }, cors);
-    if (typeof mcpToken !== "string" || !mcpToken) return send(400, { error: "mcpToken is required" }, cors);
+    if (running && running.step !== "error" && !(newClaude && running.reused)) return send(200, { flow: flowView(running) }, cors);
+    const mcpToken = typeof given === "string" && given ? given : running?.mcpToken; // a retry after a reload reuses it
+    if (!mcpToken) return send(400, { error: "mcpToken is required" }, cors);
     if (!claims.email) return send(400, { error: "the session has no email" }, cors);
     if (await limited(env, req.headers.get("cf-connecting-ip") ?? "unknown")) return send(429, { error: "too many attempts, try again later" }, cors);
-    // A failed setup keeps its Fly sign-in and Sprite: retry from the Sprite step without asking for Fly again.
-    if (running?.assertion && (await mint(running.assertion).then(() => true, () => false))) {
-      const flow = to({ ...running, mcpToken, creds: null, loginUrl: null }, "sprite", "setting up your Sprite");
+    if (!(await lock(env, k))) return send(409, { error: "busy, try again in a moment" }, cors);
+    try {
+      const fly = running?.assertion && (await mint(running.assertion).catch(() => null));
+      // A failed setup keeps its Fly sign-in and Sprite: retry from the Sprite step without asking for Fly again.
+      if (fly && !newFly) {
+        const sprite = running.sprite.startsWith(prefix(tenant)) ? running.sprite : spriteName(tenant); // older names: move to the new form
+        const flow = to({ ...running, sprite, mcpToken, creds: null, loginUrl: null, reused: false, newClaude: !!newClaude }, "sprite", "setting up your Sprite");
+        await put(env, "flows", k, flow);
+        return send(200, { flow: flowView(flow) }, cors);
+      }
+      if (fly) await sprites(fly).remove(running.sprite).catch(() => {}); // leaving that Fly account: don't leave its Sprite behind
+      const flow = to({ tenant, sub: claims.sub, email: claims.email, mcpToken, newClaude: !!newClaude, sprite: spriteName(tenant) }, "starting", "getting a Fly code");
       await put(env, "flows", k, flow);
       return send(200, { flow: flowView(flow) }, cors);
+    } finally {
+      await unlock(env, k);
     }
-    const flow = to({ tenant, sub: claims.sub, email: claims.email, mcpToken, sprite: `anymcp-${tenant.replace(/[^a-z0-9]+/g, "-").slice(0, 30)}-${hex(4)}` }, "starting", "getting a Fly code");
-    await put(env, "flows", k, flow);
-    return send(200, { flow: flowView(flow) }, cors);
   }
   if (req.method === "POST" && path === "/api/claude") {
     const { code } = await body(req);

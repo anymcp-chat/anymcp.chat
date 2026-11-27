@@ -411,10 +411,15 @@
     return s ? `This code expires in ${s >= 60 ? `${Math.ceil(s / 60)} min` : `${s} s`}.` : "This code has expired.";
   }
   const linkOpt = (label, url, copy) => (/^https:\/\//.test(url || "") ? `<div class="ak-opts"><button type="button" class="ak-opt" data-href="${esc(url)}"${copy ? ` data-copy="${esc(copy)}"` : ""}>${esc(label)}</button></div>` : "");
+  const retryOpt = (what, label) => `<button type="button" class="ak-opt" data-retry="${what}">${label}</button>`;
   function setupHtml() {
     const f = flow, err = f.error ? `<p>${esc(f.error)}</p>` : "";
     if (f.step === "error")
-      return err + (mcpToken ? `<div class="ak-opts"><button type="button" class="ak-opt" data-retry>${/Fly code expired/.test(f.error) ? "Get a new code" : "Try again"}</button></div>` : "<p>Start again from the app's settings.</p>");
+      return err + (mcpToken || f.canRetry
+        ? `<div class="ak-opts"><button type="button" class="ak-opt" data-retry>${/Fly code expired/.test(f.error) ? "Get a new code" : "Try again"}</button>${f.savedFly ? retryOpt("fly", "Use another Fly account") + retryOpt("claude", "Use another Claude account") : ""}</div>`
+        : "<p>Start again from the app's settings.</p>");
+    if (f.step === "install" && f.reused)
+      return `<p>Installing your agent with your saved Claude sign-in\u2026</p><div class="ak-opts">${retryOpt("claude", "Use another Claude account")}</div>`;
     if (f.step === "fly")
       return `<p><strong>Step 1 of 2.</strong> Your agent runs on its own computer at Fly.io. Sign in there (or create an account) and paste this code. The button copies it for you.</p><pre><code>${esc(f.userCode)}</code></pre><p class="ak-expires">${expires()}</p>${linkOpt("Copy code and open Fly.io", f.verifyUrl, f.userCode)}`;
     if (f.step === "claude" && f.loginUrl)
@@ -492,7 +497,7 @@
     if (!b || b.disabled) return;
     if (b.dataset.copy) navigator.clipboard?.writeText(b.dataset.copy).catch(() => {});
     if (b.dataset.href) return void window.open(b.dataset.href, "_blank", "noopener");
-    if (b.hasAttribute("data-retry")) return void enable(mcpToken);
+    if (b.hasAttribute("data-retry")) return void enable(mcpToken, b.dataset.retry);
     const t = (b.dataset.send || b.textContent || "").trim();
     if (!t) return;
     markChosen(b.closest(".ak-opts"), t);
@@ -764,11 +769,12 @@
     render();
   }
 
-  async function enable(t) {
+  // again: "fly" or "claude" to sign in there again (maybe another account) instead of reusing the saved one.
+  async function enable(t, again) {
     mcpToken = t;
     agent = null;
     try {
-      ({ flow } = await svc("/api/enable", { mcpToken }));
+      ({ flow } = await svc("/api/enable", { mcpToken, ...(again && { [again]: true }) }));
       setDeadline();
       pollT = setTimeout(refresh, 3000);
     } catch (e) {
