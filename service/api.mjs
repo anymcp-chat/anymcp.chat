@@ -1,0 +1,286 @@
+// anymcp service on Cloudflare Pages Functions (/api/*): turns a SaaS user's agent on and off.
+// Setup is a small state machine kept in D1. Every GET /api/agent from the bar (each 3 s while it
+// shows the setup) advances it by at most one short step, so no request waits long; the slow parts
+// (Claude's sign-in, the install) run in tmux on the user's Sprite and leave a file we check.
+// Rows are sealed with AES-256-GCM (they hold the user's Fly assertion and MCP token).
+//
+// Bindings: DB (D1). Secrets/vars: CLOUD_KEY (64 hex chars), PUBLIC_URL (https://anymcp.chat).
+import { mint, pollClaim, register, sprites } from "./fly.mjs";
+import { claudeConnection, claudeLoginStart, claudeLoginSubmit, claudeLoginUrl } from "./claude.mjs";
+import { verifier } from "../public/runtime/jwt.mjs";
+import TENANTS from "../tenants.json" with { type: "json" };
+
+const RUNTIME = ["server.mjs", "jwt.mjs"];
+const verifiers = Object.fromEntries(Object.entries(TENANTS).map(([id, t]) => [id, verifier({ jwksUrl: t.jwksUrl, iss: t.iss, aud: t.aud })]));
+const now = () => Date.now();
+const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+const b64 = (s) => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
+const hex = (n) => [...crypto.getRandomValues(new Uint8Array(n))].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+// ---- storage: D1 tables agents/flows (key "<tenant>:<sub>", sealed JSON) and hits (rate limit) ----
+let ready = null;
+const init = (DB) =>
+  (ready ??= DB.batch([
+    DB.prepare("CREATE TABLE IF NOT EXISTS agents (key TEXT PRIMARY KEY, data TEXT NOT NULL)"),
+    DB.prepare("CREATE TABLE IF NOT EXISTS flows (key TEXT PRIMARY KEY, data TEXT NOT NULL, lock INTEGER NOT NULL DEFAULT 0)"),
+    DB.prepare("CREATE TABLE IF NOT EXISTS hits (ip TEXT NOT NULL, at INTEGER NOT NULL)"),
+  ]).catch((e) => ((ready = null), Promise.reject(e))));
+
+let aes = null;
+const key = (env) => {
+  if (!/^[0-9a-f]{64}$/i.test(env.CLOUD_KEY ?? "")) throw new Error("CLOUD_KEY must be 64 hex chars");
+  return (aes ??= crypto.subtle.importKey("raw", Uint8Array.from(env.CLOUD_KEY.match(/../g), (h) => parseInt(h, 16)), "AES-GCM", false, ["encrypt", "decrypt"]));
+};
+async function seal(env, obj) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const enc = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await key(env), new TextEncoder().encode(JSON.stringify(obj))));
+  return btoa(String.fromCharCode(...iv, ...enc));
+}
+async function open(env, s) {
+  const b = Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+  return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: b.subarray(0, 12) }, await key(env), b.subarray(12))));
+}
+async function get(env, table, k) {
+  const row = await env.DB.prepare(`SELECT data FROM ${table} WHERE key = ?`).bind(k).first();
+  return row ? open(env, row.data) : null;
+}
+async function put(env, table, k, value) {
+  if (!value) return env.DB.prepare(`DELETE FROM ${table} WHERE key = ?`).bind(k).run();
+  return env.DB.prepare(`INSERT INTO ${table} (key, data) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET data = excluded.data`).bind(k, await seal(env, value)).run();
+}
+// One step at a time per user (two tabs polling must not both create a Sprite).
+const lock = async (env, k) => (await env.DB.prepare("UPDATE flows SET lock = ? WHERE key = ? AND lock < ?").bind(now() + 120e3, k, now()).run()).meta.changes === 1;
+const unlock = (env, k) => env.DB.prepare("UPDATE flows SET lock = 0 WHERE key = ?").bind(k).run();
+async function limited(env, ip) {
+  await env.DB.prepare("DELETE FROM hits WHERE at < ?").bind(now() - 3600e3).run();
+  await env.DB.prepare("INSERT INTO hits (ip, at) VALUES (?, ?)").bind(ip, now()).run();
+  return (await env.DB.prepare("SELECT COUNT(*) AS n FROM hits WHERE ip = ?").bind(ip).first()).n > 5;
+}
+
+// ---- the setup flow ----
+const to = (flow, step, detail = "", error = null) => Object.assign(flow, { step, detail, error, since: now() });
+const flowView = (f) =>
+  f && {
+    step: f.step, detail: f.detail, error: f.error,
+    ...(f.step === "fly" && { userCode: f.userCode, verifyUrl: f.verifyUrl, expiresIn: Math.max(0, Math.round((f.expiresAt - now()) / 1000)) }), // seconds, so client clocks don't matter
+    ...(f.step === "claude" && { loginUrl: f.loginUrl }),
+  };
+async function api(flow) {
+  if (!flow.creds || now() - flow.credsAt > 3600e3) Object.assign(flow, { creds: await mint(flow.assertion), credsAt: now() });
+  return sprites(flow.creds);
+}
+
+/** Advance `flow` by one short step. Returns "done" when the agent is installed. */
+async function advance(env, flow) {
+  const t = TENANTS[flow.tenant];
+  switch (flow.step) {
+    case "starting": {
+      const { claim, claim_token } = await register(flow.email);
+      Object.assign(flow, {
+        claimToken: claim_token, userCode: claim.user_code, verifyUrl: claim.verification_uri_complete ?? claim.verification_uri,
+        interval: Math.max(5, claim.interval ?? 5), nextPoll: 0, expiresAt: now() + (claim.expires_in ?? 600) * 1000,
+      });
+      return to(flow, "fly");
+    }
+    case "fly": {
+      if (now() > flow.expiresAt) throw new Error("The Fly code expired before it was approved.");
+      if (now() < flow.nextPoll) return;
+      flow.nextPoll = now() + flow.interval * 1000;
+      const creds = await pollClaim(flow.claimToken);
+      if (!creds) return;
+      Object.assign(flow, { assertion: creds.identity_assertion, creds, credsAt: now(), claimToken: null });
+      return to(flow, "sprite", "creating your Sprite");
+    }
+    case "sprite": {
+      const s = await api(flow);
+      const sprite = await s.create(flow.sprite).catch((e) => (e.status === 409 ? s.get(flow.sprite) : Promise.reject(e)));
+      await s.setPublic(flow.sprite); // the runtime checks every request's JWT itself
+      flow.url = sprite.url.replace(/\/$/, "");
+      await claudeLoginStart(s, flow.sprite);
+      return to(flow, "claude", "starting Claude sign-in");
+    }
+    case "claude": {
+      if (flow.loginUrl) return; // waiting for the user's code (POST /api/claude)
+      const url = await claudeLoginUrl(await api(flow), flow.sprite);
+      if (url) return Object.assign(flow, { loginUrl: url, detail: "" });
+      if (now() - flow.since > 90e3) throw new Error("Claude's sign-in link did not appear on the Sprite.");
+      return;
+    }
+    case "connector": {
+      const s = await api(flow);
+      const r = await claudeConnection(s, flow.sprite);
+      if (!r && now() - flow.since < 180e3) return;
+      if (!r?.id) {
+        // Claude's login is single-use: show the error and start a fresh sign-in.
+        await claudeLoginStart(s, flow.sprite);
+        flow.loginUrl = null;
+        return to(flow, "claude", "starting Claude sign-in", r?.error ?? "Claude sign-in took too long. Try again.");
+      }
+      flow.connection = r.id;
+      await s.exec(flow.sprite, install(env, runtimeEnv(flow, t)), { timeoutMs: 30e3 });
+      return to(flow, "install", "installing the agent");
+    }
+    case "install": {
+      const { out } = await (await api(flow)).exec(flow.sprite, "cat ~/anymcp-install.status 2>/dev/null; true", { timeoutMs: 30e3 });
+      if (out.startsWith("ok")) return "done";
+      if (out.startsWith("fail")) throw new Error(`The install failed: ${out.slice(4).trim().slice(-300)}`);
+      if (now() - flow.since > 600e3) throw new Error("The install took too long.");
+      return;
+    }
+  }
+}
+
+function runtimeEnv(flow, t) {
+  return {
+    PORT: "8080",
+    SAAS_NAME: t.name,
+    MCP_NAME: t.mcpName,
+    MCP_URL: t.mcpUrl,
+    MCP_TOKEN: flow.mcpToken,
+    JWKS_URL: t.jwksUrl,
+    JWT_ISS: t.iss ?? "",
+    JWT_AUD: t.aud ?? "",
+    USER_SUB: flow.sub,
+    ALLOWED_ORIGINS: t.origins.join(","),
+    CONFIRM_TOOLS: (t.confirm ?? []).join(","),
+    MODEL: t.model ?? "",
+    MAX_BUDGET_USD: t.maxBudgetUsd ?? "1",
+    INSTRUCTIONS: t.instructions ?? "",
+    ANTHROPIC_BASE_URL: `https://api.sprites.dev/v1/gateway/custom_api/${flow.connection}`,
+    CLAUDE_CODE_OAUTH_TOKEN: "placeholder", // the connector swaps in the real token
+  };
+}
+
+// Download the runtime from PUBLIC_URL and (re)start the service on the Sprite.
+const base = (env) => (env.PUBLIC_URL ?? "https://anymcp.chat").replace(/\/$/, "");
+const download = (env) => RUNTIME.map((f) => `curl -fsSL ${shq(`${base(env)}/runtime/${f}`)} -o ~/anymcp/app/${f}`).join(" && ");
+const health = `for _ in $(seq 30); do curl -sf localhost:8080/health >/dev/null && exit 0; sleep 2; done; echo "the agent did not come up" >&2; exit 1`;
+/** Starts the install in tmux on the Sprite and returns at once; it leaves ok/fail in ~/anymcp-install.status. */
+function install(env, vars) {
+  const envFile = Object.entries(vars).map(([k, v]) => `${k}=${shq(v)}`).join("\n") + "\n";
+  const run = `#!/usr/bin/env bash\nset -a; . "$HOME/anymcp.env"; set +a\nexport PATH="$HOME/.local/bin:$PATH"\nexec node "$HOME/anymcp/app/server.mjs"\n`;
+  const steps = [
+    `mkdir -p ~/anymcp/app && ${download(env)}`,
+    `printf %s ${shq(b64(run))} | base64 -d > ~/anymcp-run.sh && chmod 700 ~/anymcp-run.sh`,
+    `{ sprite-env services delete anymcp >/dev/null 2>&1 || true; }`,
+    `sprite-env services create anymcp --cmd "$HOME/anymcp-run.sh" --http-port 8080 >/dev/null`,
+    `(${health})`,
+  ].join(" && ");
+  const job = `#!/usr/bin/env bash\nif { ${steps}; } > ~/anymcp-install.log 2>&1; then echo ok > ~/anymcp-install.status; else { echo fail; tail -c 300 ~/anymcp-install.log; } > ~/anymcp-install.status; fi\nrm -f ~/anymcp-install.sh\n`;
+  return [
+    `umask 077; rm -f ~/anymcp-install.status`,
+    `printf %s ${shq(b64(envFile))} | base64 -d > ~/anymcp.env`,
+    `printf %s ${shq(b64(job))} | base64 -d > ~/anymcp-install.sh`,
+    `{ tmux kill-session -t anymcp-install 2>/dev/null || true; }`,
+    `tmux new-session -d -s anymcp-install "bash $HOME/anymcp-install.sh"`,
+  ].join(" && ");
+}
+
+async function act(env, k, agent, action) {
+  const s = sprites(await mint(agent.assertion));
+  if (action === "restart") await s.exec(agent.sprite, `sprite-env services restart anymcp && ${health}`, { timeoutMs: 90e3 });
+  else if (action === "update") await s.exec(agent.sprite, `${download(env)} && sprite-env services restart anymcp && ${health}`, { timeoutMs: 90e3 });
+  else if (action === "delete") {
+    await s.remove(agent.sprite).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
+    await s.removeConnection(agent.connection).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
+    await put(env, "agents", k, null);
+  } else throw Object.assign(new Error("unknown action"), { code: 400 });
+}
+
+async function status(agent) {
+  try {
+    return (await sprites(await mint(agent.assertion)).get(agent.sprite)).status ?? "unknown";
+  } catch (e) {
+    return e.status === 404 ? "missing" : e.status === 401 || e.status === 400 ? "reconnect Fly" : "unknown";
+  }
+}
+
+// ---- http ----
+const send = (code, body, headers = {}) => new Response(JSON.stringify(body), { status: code, headers: { "content-type": "application/json", "cache-control": "no-store", ...headers } });
+async function body(req) {
+  const s = await req.text();
+  if (s.length > 1e4) throw Object.assign(new Error("too large"), { code: 413 });
+  return s ? JSON.parse(s) : {};
+}
+
+async function handle(req, env, cors) {
+  const u = new URL(req.url);
+  const tenant = u.searchParams.get("tenant");
+  if (!Object.hasOwn(TENANTS, tenant)) return send(404, { error: "unknown tenant" });
+  const t = TENANTS[tenant];
+  const origin = req.headers.get("origin");
+  if (origin && t.origins.includes(origin))
+    Object.assign(cors, { "access-control-allow-origin": origin, vary: "origin", "access-control-allow-headers": "authorization, content-type", "access-control-allow-methods": "GET, POST" });
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+  const claims = await verifiers[tenant]((req.headers.get("authorization") ?? "").replace(/^Bearer /i, ""));
+  if (!claims) return send(401, { error: "unauthorized" }, cors);
+  await init(env.DB);
+  const k = `${tenant}:${claims.sub}`;
+  const agent = await get(env, "agents", k);
+  const path = u.pathname;
+
+  if (req.method === "GET" && path === "/api/agent") {
+    if (agent) return send(200, { agent: { url: agent.url, status: await status(agent) }, flow: null }, cors);
+    let flow = await get(env, "flows", k);
+    if (flow && flow.step !== "error" && (await lock(env, k))) {
+      try {
+        const done = await advance(env, flow).catch((e) => void to(flow, "error", "", e.message));
+        if (done === "done") {
+          const { tenant, sub, email, sprite, url, connection, assertion } = flow;
+          await put(env, "agents", k, { tenant, sub, email, sprite, url, connection, assertion, createdAt: new Date().toISOString() });
+          await put(env, "flows", k, null);
+          return send(200, { agent: { url, status: "running" }, flow: null }, cors);
+        }
+        await put(env, "flows", k, flow);
+      } finally {
+        await unlock(env, k);
+      }
+    }
+    return send(200, { agent: null, flow: flowView(flow) }, cors);
+  }
+  if (req.method === "POST" && path === "/api/enable") {
+    const { mcpToken } = await body(req);
+    if (agent) return send(409, { error: "the agent is already on" }, cors);
+    const running = await get(env, "flows", k);
+    if (running && running.step !== "error") return send(200, { flow: flowView(running) }, cors);
+    if (typeof mcpToken !== "string" || !mcpToken) return send(400, { error: "mcpToken is required" }, cors);
+    if (!claims.email) return send(400, { error: "the session has no email" }, cors);
+    if (await limited(env, req.headers.get("cf-connecting-ip") ?? "unknown")) return send(429, { error: "too many attempts, try again later" }, cors);
+    const flow = to({ tenant, sub: claims.sub, email: claims.email, mcpToken, sprite: `anymcp-${tenant}-${hex(4)}` }, "starting", "getting a Fly code");
+    await put(env, "flows", k, flow);
+    return send(200, { flow: flowView(flow) }, cors);
+  }
+  if (req.method === "POST" && path === "/api/claude") {
+    const { code } = await body(req);
+    if (typeof code !== "string" || !code.trim()) return send(400, { error: "code is required" }, cors);
+    const flow = await get(env, "flows", k);
+    if (flow?.step !== "claude" || !flow.loginUrl) return send(409, { error: "no Claude sign-in is waiting" }, cors);
+    if (!(await lock(env, k))) return send(409, { error: "busy, try again in a moment" }, cors);
+    try {
+      await claudeLoginSubmit(await api(flow), flow.sprite, code, flow.creds);
+      to(flow, "connector", "signing in to Claude");
+    } catch (e) {
+      to(flow, "error", "", e.message);
+    } finally {
+      await put(env, "flows", k, flow);
+      await unlock(env, k);
+    }
+    return send(200, { flow: flowView(flow) }, cors);
+  }
+  if (req.method === "POST" && path === "/api/agent") {
+    if (!agent) return send(404, { error: "the agent is off" }, cors);
+    await act(env, k, agent, (await body(req)).action);
+    return send(200, { ok: true }, cors);
+  }
+  return send(404, { error: "not found" }, cors);
+}
+
+export async function onRequest({ request, env }) {
+  const cors = {};
+  try {
+    return await handle(request, env, cors);
+  } catch (e) {
+    console.error(request.method, new URL(request.url).pathname, e.message);
+    return send(e.code >= 400 && e.code < 500 ? e.code : 500, { error: e.message }, cors);
+  }
+}

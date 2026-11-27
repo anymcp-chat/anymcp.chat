@@ -1,0 +1,13 @@
+name = "anymcp-chat"
+pages_build_output_dir = "public"
+compatibility_date = "2025-09-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+PUBLIC_URL = "https://anymcp.chat"
+
+# CLOUD_KEY (64 hex chars) is a Pages secret, not set here.
+[[d1_databases]]
+binding = "DB"
+database_name = "anymcp"
+database_id = "00000000-0000-0000-0000-000000000000"

@@ -1,6 +1,8 @@
-// From vibhasjain/agent-keyboard-cloud src/fly.mjs, unchanged.
+// From vibhasjain/agent-keyboard-cloud src/fly.mjs (plus the Buffer import, for Cloudflare's nodejs_compat).
 // Fly.io through auth.md (https://fly.io/auth.md, service_auth) and the Sprites REST API.
 // We keep only the user's identity_assertion; every action mints fresh 24 h tokens.
+
+import { Buffer } from "node:buffer";
 
 const FLY = "https://fly.io";
 

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>anymcp: an agent bar for any app with an MCP server</title>
+<meta name="description" content="Give each of your users their own Claude agent inside your app, using only your MCP server's tools.">
+<style>
+:root{--bg:#fff;--fg:#111;--mute:#555;--line:#e3e3e3;--soft:#f5f5f5;--accent:#2563eb;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{--bg:#121212;--fg:#eee;--mute:#aaa;--line:#2e2e2e;--soft:#1c1c1c;--accent:#60a5fa}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:720px;margin:0 auto;padding:72px 24px 96px}
+h1{font-size:40px;line-height:1.15;margin:0 0 16px;letter-spacing:-.02em}
+h2{font-size:20px;margin:48px 0 12px}
+p,li{color:var(--mute)}
+.lead{font-size:20px}
+ol{padding-left:22px}
+li{margin:6px 0}
+b{color:var(--fg)}
+pre{background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:14px 16px;overflow-x:auto;font:14px/1.5 ui-monospace,Menlo,monospace;color:var(--fg)}
+a{color:var(--accent)}
+footer{margin-top:64px;padding-top:24px;border-top:1px solid var(--line);font-size:15px;color:var(--mute)}
+</style>
+</head>
+<body>
+<main>
+<h1>An agent bar for any app with an MCP server.</h1>
+<p class="lead">Your users get their own Claude agent inside your app. It changes <b>their</b> data through your MCP tools, and nothing else.</p>
+
+<h2>How it works</h2>
+<ol>
+<li><b>The user turns it on</b> from your app's settings. It's optional, and your app works unchanged without it.</li>
+<li><b>They sign in to Fly.io and Claude.</b> Their agent runs on their own Fly Sprite, with their own Claude account.</li>
+<li><b>They ask in plain words</b> ("add my new job", "shorten my headline"). The agent can only use your MCP's tools, as that user, and asks before anything you mark as sensitive.</li>
+</ol>
+
+<h2>What your app provides</h2>
+<ol>
+<li>An MCP server, and a token for it per user.</li>
+<li>A JWKS that verifies your users' session tokens.</li>
+<li>One script tag, and an "Enable agent" control:</li>
+</ol>
+<pre>&lt;script&gt;window.anymcp = { token: async () =&gt; userSessionJwt };&lt;/script&gt;
+&lt;script src="https://anymcp.chat/bar.js" data-tenant="yourapp" defer&gt;&lt;/script&gt;</pre>
+<p>When a tool changes something, the bar fires <code>anymcp:changed</code> so your page can refresh.</p>
+
+<h2>Plays well with other bars</h2>
+<p>The bar follows <a href="https://github.com/anymcp-chat/agentbar.md">agentbar.md</a>, a small open standard so several chat bars can share one page without clashing.</p>
+
+<footer>anymcp is in early access, starting with <a href="https://minmax.page">minmax.page</a>.</footer>
+</main>
+</body>
+</html>

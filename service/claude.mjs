@@ -1,56 +1,72 @@
-// From vibhasjain/agent-keyboard-cloud src/claude.mjs, unchanged. Runs on the user's own anymcp Sprite; the connector's policy is that Sprite's name.
-// Claude sign-in relayed from a web page: Claude Code's own `setup-token` runs inside the
-// user's Sprite (in tmux), we show its sign-in URL, and the user pastes the code back.
-// The resulting token goes straight from the Sprite into a Custom API connector in the
-// user's Fly account; it never reaches our servers or the Sprite's disk.
+// Claude sign-in relayed from a web page (from vibhasjain/agent-keyboard-cloud src/claude.mjs, split into
+// short calls for Cloudflare Functions). Claude Code's own `setup-token` runs inside the user's Sprite
+// (in tmux), we show its sign-in URL, and the user pastes the code back. A background job on the Sprite
+// then puts the token straight into a Custom API connector in the user's Fly account (policy: this
+// Sprite only); the token never reaches our servers or the Sprite's disk.
+import { Buffer } from "node:buffer";
 
 const S = "ak-login";
 const PANE = `tmux capture-pane -p -J -t ${S}`;
+const OUT = "~/anymcp-connector.out";
 const b64 = (s) => Buffer.from(s).toString("base64");
 
-/** Start the login on `name`. Returns the claude.ai sign-in URL. */
+/** Start the login on `name` (returns at once; claudeLoginUrl picks up the link). */
 export async function claudeLoginStart(api, name) {
-  const { out } = await api.exec(
+  await api.exec(
     name,
-    `tmux kill-session -t ${S} 2>/dev/null; ` +
-      `tmux new-session -d -s ${S} -x 500 -y 60 "env -u ANTHROPIC_BASE_URL -u CLAUDE_CODE_OAUTH_TOKEN ~/.local/bin/claude setup-token"; ` +
-      `for i in $(seq 40); do sleep 1; ${PANE} | grep -q oauth/authorize && break; done; ` +
-      `${PANE} | grep -o 'https://[^ ]*oauth/authorize[^ ]*' | head -1`,
-    { timeoutMs: 90_000 },
+    `tmux kill-session -t ${S} 2>/dev/null; rm -f ${OUT}; ` +
+      `tmux new-session -d -s ${S} -x 500 -y 60 "env -u ANTHROPIC_BASE_URL -u CLAUDE_CODE_OAUTH_TOKEN ~/.local/bin/claude setup-token"`,
+    { timeoutMs: 30_000 },
   );
-  const url = out.split("\n").find((l) => l.startsWith("https://"));
-  if (!url) throw new Error("Claude's sign-in link did not appear on the Sprite");
-  return url;
 }
 
-/**
- * Paste `code` into the waiting login, then, on the Sprite, create the Custom API connector
- * holding the token (policy: this Sprite only). Returns the connection id.
- */
-export async function claudeLoginFinish(api, name, code, { sprites_api, sprites_token }) {
-  const create = `
+/** The claude.ai sign-in URL once it has appeared, else null. */
+export async function claudeLoginUrl(api, name) {
+  const { out } = await api.exec(name, `${PANE} 2>/dev/null | grep -o 'https://[^ ]*oauth/authorize[^ ]*' | head -1`, { timeoutMs: 30_000 });
+  return out.split("\n").find((l) => l.startsWith("https://")) ?? null;
+}
+
+// Runs on the Sprite: create the connector from the token in T, print its id.
+const CREATE = `
 const t = process.env.T, api = process.env.API, st = process.env.ST, name = process.env.NAME;
 const h = { Authorization: "Bearer " + st, "Content-Type": "application/json" };
 const r = await fetch(api + "/oauth/connections/custom_api", { method: "POST", headers: h, body: JSON.stringify({
   name: "anthropic-" + name, base_api_url: "https://api.anthropic.com", access_token: t, auth_method: "header", auth_header_prefix: "Bearer" }) });
 const d = await r.json().catch(() => ({}));
-if (!r.ok) { console.error("connector: " + r.status + " " + (d.error ?? d.message ?? "")); process.exit(1); }
+if (!r.ok) { console.log("ERROR Couldn't save the Claude sign-in: " + r.status + " " + (d.error ?? d.message ?? "")); process.exit(0); }
 const id = (d.connection ?? d).id;
 const p = await fetch(api + "/oauth/connections/" + id, { method: "PUT", headers: h, body: JSON.stringify({ access_policy: { name_prefix: name } }) });
-if (!p.ok) { console.error("connector policy: " + p.status); process.exit(1); }
+if (!p.ok) { console.log("ERROR Couldn't limit the Claude sign-in to this Sprite: " + p.status); process.exit(0); }
 console.log("CONNECTION " + id);`;
-  const { out } = await api.exec(
+
+// Runs on the Sprite in tmux: wait for the token in the login pane, then create the connector.
+// The result lands in OUT (written whole, via mv) as "CONNECTION <id>" or "ERROR <message>".
+const FINISH = `
+S=${S}; OUT=${OUT}
+T=; for i in $(seq 90); do sleep 1; T=$(${PANE} | tr -d ' ' | grep -o 'sk-ant-oat[A-Za-z0-9_-]*' | head -1); [ -n "$T" ] && break; done
+TAIL=$(${PANE} | grep -v '^\\s*$' | tail -4 | grep -v sk-ant | tr '\\n' ' '); tmux kill-session -t $S
+if [ -z "$T" ]; then echo "ERROR Claude sign-in did not finish: $TAIL" > $OUT.tmp
+else T="$T" API=$(echo $API | base64 -d) ST=$(echo $ST | base64 -d) node --input-type=module -e "$(cat ~/anymcp-connect.mjs)" > $OUT.tmp 2>&1; fi
+mv $OUT.tmp $OUT; rm -f ~/anymcp-connect.mjs ~/anymcp-connect.sh
+`;
+
+/** Paste `code` into the waiting login and start the background job that saves the token. */
+export async function claudeLoginSubmit(api, name, code, { sprites_api, sprites_token }) {
+  await api.exec(
     name,
     `tmux has-session -t ${S} 2>/dev/null || { echo "no Claude sign-in is waiting; start again" >&2; exit 1; }; ` +
       `tmux send-keys -t ${S} -l "$(echo ${b64(code.trim())} | base64 -d)"; tmux send-keys -t ${S} Enter; ` +
-      `T=; for i in $(seq 60); do sleep 1; T=$(${PANE} | tr -d ' ' | grep -o 'sk-ant-oat[A-Za-z0-9_-]*' | head -1); [ -n "$T" ] && break; done; ` +
-      `TAIL=$(${PANE} | grep -v '^\\s*$' | tail -4 | grep -v sk-ant); tmux kill-session -t ${S}; ` +
-      `[ -n "$T" ] || { echo "Claude sign-in did not finish: $TAIL" >&2; exit 1; }; ` +
-      `T="$T" API=${b64(sprites_api)} ST=${b64(sprites_token)} NAME=${name} ` +
-      `bash -c 'API=$(echo $API | base64 -d) ST=$(echo $ST | base64 -d) node --input-type=module -e "$(echo ${b64(create)} | base64 -d)"'`,
-    { timeoutMs: 120_000 },
+      `rm -f ${OUT}; umask 077; echo ${b64(CREATE)} | base64 -d > ~/anymcp-connect.mjs; echo ${b64(FINISH)} | base64 -d > ~/anymcp-connect.sh; ` +
+      `tmux kill-session -t anymcp-connect 2>/dev/null; ` +
+      `tmux new-session -d -s anymcp-connect "API=${b64(sprites_api)} ST=${b64(sprites_token)} NAME=${name} bash ~/anymcp-connect.sh"`,
+    { timeoutMs: 30_000 },
   );
+}
+
+/** null while the background job runs, then { id } or { error }. */
+export async function claudeConnection(api, name) {
+  const { out } = await api.exec(name, `cat ${OUT} 2>/dev/null; true`, { timeoutMs: 30_000 });
+  if (!out) return null;
   const id = out.match(/CONNECTION (\S+)/)?.[1];
-  if (!id) throw new Error("connector was not created");
-  return id;
+  return id ? { id } : { error: out.replace(/^ERROR /, "").slice(0, 300) };
 }

@@ -110,10 +110,10 @@ textarea,input{flex:1;min-width:0;resize:none;border:1px solid var(--line);borde
 <section class="panel" role="dialog" hidden>
   <header><strong class="label"></strong>
     <button type="button" class="new">New chat</button>
-    <button type="button" class="gear" aria-label="Settings" title="Settings">⚙</button>
-    <button type="button" class="x" aria-label="Close" title="Close">✕</button></header>
+    <button type="button" class="gear" aria-label="Settings" title="Settings">&#9881;</button>
+    <button type="button" class="x" aria-label="Close" title="Close">&#10005;</button></header>
   <div class="body" aria-live="polite"></div>
-  <form class="ask"><textarea rows="1" placeholder="Ask for a change…" aria-label="Message"></textarea><button class="go">Send</button></form>
+  <form class="ask"><textarea rows="1" placeholder="Ask for a change&hellip;" aria-label="Message"></textarea><button class="go">Send</button></form>
 </section>`;
   const $ = (s) => root.querySelector(s);
   const pill = $(".pill"), panel = $(".panel"), body = $(".body"), form = $(".ask"), input = $("textarea"), go = $(".go");
@@ -257,7 +257,7 @@ textarea,input{flex:1;min-width:0;resize:none;border:1px solid var(--line);borde
       return `${err}<p><b>Step 2 of 2.</b> Sign in to Claude, then paste the code it shows you here.</p>
 <div class="row"><a class="btn" href="${href(f.loginUrl)}" target="_blank" rel="noopener">Sign in to Claude</a></div>
 <form class="code"><input aria-label="Code from Claude" placeholder="Paste the code" autocomplete="off"><button class="go">Continue</button></form>`;
-    return `${err}<p class="mute">${esc(f.detail || "Setting up your agent")}…</p>`;
+    return `${err}<p class="mute">${esc(f.detail || "Setting up your agent")}&hellip;</p>`;
   }
   function settingsHtml() {
     return `<p>Your agent is <b>${esc(agent.status)}</b>.</p>
@@ -285,15 +285,15 @@ textarea,input{flex:1;min-width:0;resize:none;border:1px solid var(--line);borde
         ? `<div class="u">${esc(m.text)}</div>`
         : `<div class="a">${md(m.text, i === history.length - 1 && !busy)}${m.error ? `<p class="err">${esc(m.error)}</p>` : ""}</div>`,
     );
-    if (live) msgs.push(`<div class="a">${md(live.text, false)}<p class="mute">${live.tool ? `Using ${esc(live.tool)}…` : "Thinking…"}</p></div>`);
-    else if (busy) msgs.push(`<p class="mute">Still working on the last message…</p>`);
+    if (live) msgs.push(`<div class="a">${md(live.text, false)}<p class="mute">${live.tool ? `Using ${esc(live.tool)}&hellip;` : "Thinking&hellip;"}</p></div>`);
+    else if (busy) msgs.push(`<p class="mute">Still working on the last message&hellip;</p>`);
     body.innerHTML = msgs.length ? msgs.join("") : `<p class="mute">Ask me to do something for you here, in plain words.</p>`;
     body.scrollTop = body.scrollHeight;
     go.textContent = busy ? "Stop" : "Send";
   }
 
   // ---- agentbar.md v0.1 ----
-  const others = new Map(); // id → { order, height, dock }
+  const others = new Map(); // id -> { order, height, dock }
   let seq = 0;
   const fire = (type, extra = {}) => dispatchEvent(new CustomEvent(`agentbar:${type}`, { detail: { id: ID, ...extra } }));
   const pillHeight = () => (pill.hidden ? 0 : Math.round(pill.getBoundingClientRect().height));
@@ -407,7 +407,7 @@ textarea,input{flex:1;min-width:0;resize:none;border:1px solid var(--line);borde
       const action = b.dataset.act;
       if (action === "delete" && !confirm("Turn off your agent? This deletes its computer, your chat and its Claude sign-in.")) return;
       body.querySelectorAll(".act").forEach((x) => (x.disabled = true));
-      b.textContent = "Working…";
+      b.textContent = "Working\u2026";
       try {
         await svc("/api/agent", { action });
         if (action === "delete") {

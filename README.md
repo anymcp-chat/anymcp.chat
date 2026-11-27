@@ -5,11 +5,18 @@ An agent bar for any SaaS that has an MCP server. Each user's own Claude Code ru
 Spec: the "anymcp spec" note on lingxiao.io's Agent Keyboard. First SaaS: minmax.page. Domain: anymcp.chat.
 
 ## Layout
-- `runtime/jwt.mjs`: checks a SaaS session JWT against its JWKS (shared by the runtime and the service).
-- `service/server.mjs`: the anymcp.chat service. It turns a user's agent on (Fly code, Sprite, Claude sign-in, install) and off. `fly.mjs` and `claude.mjs` come unchanged from agent-keyboard-cloud. Env: `CLOUD_KEY` (64 hex), `DATA_DIR`, `PUBLIC_URL`, `PORT`.
+Everything is one Cloudflare Pages project (`wrangler.toml`): static files in `public/`, the service as Pages Functions.
+- `public/index.html`: the landing page.
+- `public/bar.js`: the chat bar the SaaS embeds. No dependencies or build. It also shows the enable steps and the agent's settings, and follows [agentbar.md](https://github.com/anymcp-chat/agentbar.md) v0.1.
+- `public/runtime/server.mjs`: runs on the user's Sprite (each Sprite downloads it from here). A small HTTP + SSE server, with no dependencies, that drives `claude -p` with the MCP as its only tools. The env it needs is listed at the top of the file.
+- `public/runtime/jwt.mjs`: checks a SaaS session JWT against its JWKS with WebCrypto (shared by the runtime and the service).
+- `service/api.mjs` (served at `/api/*` by `functions/api/[[path]].js`): turns a user's agent on and off. Setup is a state machine in D1: each check-in from the bar advances it by one short step, and the slow parts (Claude's sign-in, the install) run in tmux on the user's Sprite. Rows are sealed with AES-256-GCM. `fly.mjs` and `claude.mjs` come from agent-keyboard-cloud.
 - `tenants.json`: one entry per SaaS (MCP, JWKS, origins, confirm list, model, instructions).
-- `bar/bar.js`: the chat bar the SaaS embeds, served at `/bar.js`. No dependencies or build. It also shows the enable steps and the agent's settings, and follows [agentbar.md](https://github.com/anymcp-chat/agentbar.md) v0.1.
-- `runtime/server.mjs`: runs on the user's Sprite. A small HTTP + SSE server, with no dependencies, that drives `claude -p` with the MCP as its only tools. The env it needs is listed at the top of the file.
+
+## Deploy
+- D1 database bound as `DB` (its id in `wrangler.toml`; tables are created on first use).
+- Secret `CLOUD_KEY`: 64 hex chars (`openssl rand -hex 32`). Losing it orphans every stored agent.
+- `npx wrangler pages deploy` (project `anymcp-chat`), custom domain `anymcp.chat`.
 
 ## Runtime API
 All routes except `/health` need `Authorization: Bearer <the user's SaaS session JWT>` (checked against the SaaS's JWKS; `sub` must be the Sprite's user).
@@ -20,12 +27,11 @@ All routes except `/health` need `Authorization: Bearer <the user's SaaS session
 
 Tools in `CONFIRM_TOOLS` are blocked unless the user's message starts with "Yes" (the agent asks with an `options` block first).
 
-## Service API (`?tenant=<id>`, `Authorization: Bearer <the user's SaaS session JWT>`)
-- `GET /api/agent` → `{agent: {url, status} | null, flow}`. `flow.step` is one of starting, fly (`userCode`, `verifyUrl`), sprite, claude (`loginUrl`), connector, install, or error.
+## Service API (`/api/*?tenant=<id>`, `Authorization: Bearer <the user's SaaS session JWT>`)
+- `GET /api/agent` → `{agent: {url, status} | null, flow}`. `flow.step` is one of starting, fly (`userCode`, `verifyUrl`, `expiresIn` seconds), sprite, claude (`loginUrl`), connector, install, or error. Each call during setup advances it by one step, so the bar polls it every 3 s.
 - `POST /api/enable {mcpToken}` starts the flow. `mcpToken` is the user's token for the SaaS's MCP.
 - `POST /api/claude {code}` passes in the code from Claude's sign-in page.
 - `POST /api/agent {action: restart | update | delete}`. Delete removes the Sprite and the Claude connector; the SaaS revokes its own MCP token.
-- `GET /runtime/{server,jwt}.mjs` is the runtime, which each Sprite downloads when it installs or updates.
 
 ## Embedding the bar
 ```html
