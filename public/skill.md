@@ -60,7 +60,7 @@ Add this to the pages where signed-in users should have the agent, and return th
 
 ## 5. An "Enable agent" switch
 
-In the user's settings, add a control that creates a new MCP token for that user and calls `anymcp.enable(token)`. The bar opens and walks them through connecting Fly.io and Claude, which takes a couple of minutes. Explain that it's optional and that they can turn it off from the bar's menu. When they turn it off, revoke the token.
+In the user's settings, add a control that creates a new MCP token for that user and calls `anymcp.enable(token)`. The bar opens and walks them through connecting Fly.io and Claude, which takes a couple of minutes. Explain that it's optional. Next to it, while the agent is on, add a "Turn off" button that asks to confirm, then calls `await anymcp.disable()`: it deletes the user's agent computer (their Sprite), its chat and its Claude sign-in, the same as Turn off in the bar's menu. Either way, when `anymcp:status` reports `on: false`, revoke the token.
 
 ## Check it
 
