@@ -21,7 +21,7 @@
 
   // ---- state ----
   let agent = null, flow = null, mcpToken = null, deadline = 0;
-  let history = [], loaded = false, busy = false, queue = [], connErr = "";
+  let history = [], start = 0, loaded = false, busy = false, queue = [], connErr = "";
   let job = { phase: "idle" }; // sending | streaming {startedAt, line, lineState, text, parts} | done {summary} | error {message}
   let expanded = false, voice = "idle", menuOpen = false, pendingAct = null, offArmed = false;
   let pollT = 0, convT = 0, doneT = 0;
@@ -303,7 +303,7 @@
   on(items.restart, "click", () =>
     menuAct("restart", async () => {
       await json(await call(agent.url, "/restart", { method: "POST" }));
-      history = [];
+      (history = []), (start = 0);
       queue = [];
       job = { phase: "done", summary: "Restarted \u2014 clean slate" };
       settle();
@@ -316,7 +316,7 @@
     menuAct("off", async () => {
       await svc("/api/agent", { action: "delete" });
       agent = null;
-      history = [];
+      (history = []), (start = 0);
       queue = [];
       expanded = false;
       await refresh();
@@ -432,7 +432,7 @@
   let listKey = "", liveBox = null, liveDone = null, liveText = null, liveLine = null, queuedBox = l("div");
   function renderList() {
     const setup = !agent && !!flow;
-    const key = setup ? "s" + JSON.stringify({ ...flow, expiresIn: 0 }) : `${history.length}|${connErr}|${loaded}|${busy}`;
+    const key = setup ? "s" + JSON.stringify({ ...flow, expiresIn: 0 }) : `${start}|${history.length}|${connErr}|${loaded}|${busy}`;
     if (key === listKey) return;
     listKey = key;
     clear(list);
@@ -441,6 +441,21 @@
     if (!loaded && !history.length) {
       for (const w of ["58%", "82%", "40%", "70%"]) list.append(l("div", "ak-skel-row", (r) => ((r.style.width = w), r.append(l("div", "ak-shimmer")))));
       return;
+    }
+    if (start > 0) {
+      const more = l("button", "ak-opt", (b) => ((b.type = "button"), (b.textContent = "Show earlier messages")));
+      on(more, "click", async () => {
+        more.disabled = true;
+        try {
+          const j = await json(await call(agent.url, `/conversation?before=${start}`));
+          history = [...j.history, ...history];
+          start = j.start;
+        } catch (e) {
+          more.disabled = false;
+        }
+        render();
+      });
+      list.append(l("div", "ak-opts", (d) => d.append(more)));
     }
     history.forEach((m, i) => {
       const nxt = history.slice(i + 1).find((x) => x.role === "user");
@@ -806,13 +821,11 @@
       const j = await json(await call(agent.url, "/conversation"));
       if (job.phase === "sending" || (job.phase === "streaming" && !job.resync)) return; // a turn from this tab renders itself
       history = j.history;
+      start = j.start ?? 0;
       connErr = "";
-      if (j.busy) {
-        // A turn from before (or another tab) is still running: show it as working.
-        busy = true;
-        if (job.phase !== "streaming") job = { phase: "streaming", resync: true, startedAt: Date.now(), line: "", parts: [], text: "" };
-        convT = setTimeout(loadConversation, 3000);
-      } else if (job.resync) {
+      loaded = true;
+      if (j.busy) return void attach(); // a turn from before (or another tab) is running: replay it and follow it
+      if (job.resync) {
         busy = false;
         const last = history[history.length - 1];
         finish(last?.error ? { type: "error", error: last.error } : { type: "done", text: last?.text ?? "" });
@@ -822,6 +835,18 @@
     }
     loaded = true;
     render();
+  }
+  async function attach() {
+    busy = true;
+    job = { phase: "streaming", startedAt: Date.now(), line: "", text: "", parts: [], tools: [] };
+    render();
+    const end = await call(agent.url, "/stream").then((r) => (r.ok ? consume(r) : null)).catch(() => null);
+    if (!end) {
+      job.resync = true; // the turn ended between the two calls, or the stream dropped: check again soon
+      return void (convT = setTimeout(loadConversation, 3000));
+    }
+    history.push(end.type === "done" ? { role: "assistant", text: end.text, tools: job.tools } : { role: "assistant", text: "", tools: job.tools, error: end.error });
+    finish(end);
   }
 
   function submit(m) {
@@ -852,36 +877,7 @@
       if (!r.ok) await json(r);
       job.phase = "streaming";
       render();
-      const rd = r.body.getReader(), dec = new TextDecoder();
-      let buf = "";
-      for (;;) {
-        const { done, value } = await rd.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
-        let i;
-        while ((i = buf.indexOf("\n\n")) >= 0) {
-          const line = buf.slice(0, i).split("\n").find((x) => x.startsWith("data: "));
-          buf = buf.slice(i + 2);
-          if (!line) continue;
-          const f = JSON.parse(line.slice(6));
-          if (f.type === "text") {
-            job.text += f.text;
-            job.line = tail(job.text);
-            job.lineState = "assistant";
-          } else if (f.type === "tool") {
-            if (job.text.trim()) job.parts.push({ type: "text", text: job.text });
-            job.text = "";
-            const last = job.parts[job.parts.length - 1];
-            last?.type === "tools" ? last.tools.push(f.name) : job.parts.push({ type: "tools", tools: [f.name] });
-            job.parts = [...job.parts];
-            job.tools.push(f.name);
-            job.line = f.name;
-            job.lineState = "tool";
-          } else if (f.type === "changed") dispatchEvent(new CustomEvent("anymcp:changed", { detail: { tool: f.tool } }));
-          else end = f;
-          render();
-        }
-      }
+      end = await consume(r);
     } catch (e) {
       end = { type: "error", error: e.message };
     }
@@ -892,6 +888,40 @@
     }
     history.push(end.type === "done" ? { role: "assistant", text: end.text, tools: job.tools } : { role: "assistant", text: "", tools: job.tools, error: end.error });
     finish(end);
+  }
+  // Reads the turn's SSE frames into job until its end frame (done/error), which it returns; null if the stream dropped.
+  async function consume(r) {
+    const rd = r.body.getReader(), dec = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const { done, value } = await rd.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf("\n\n")) >= 0) {
+        const line = buf.slice(0, i).split("\n").find((x) => x.startsWith("data: "));
+        buf = buf.slice(i + 2);
+        if (!line) continue;
+        const f = JSON.parse(line.slice(6));
+        if (f.type === "text") {
+          job.text += f.text;
+          job.line = tail(job.text);
+          job.lineState = "assistant";
+        } else if (f.type === "tool") {
+          if (job.text.trim()) job.parts.push({ type: "text", text: job.text });
+          job.text = "";
+          const last = job.parts[job.parts.length - 1];
+          last?.type === "tools" ? last.tools.push(f.name) : job.parts.push({ type: "tools", tools: [f.name] });
+          job.parts = [...job.parts];
+          job.tools.push(f.name);
+          job.line = f.name;
+          job.lineState = "tool";
+        } else if (f.type === "changed") dispatchEvent(new CustomEvent("anymcp:changed", { detail: { tool: f.tool } }));
+        else return f;
+        render();
+      }
+    }
+    return null;
   }
   function finish(end) {
     busy = false;

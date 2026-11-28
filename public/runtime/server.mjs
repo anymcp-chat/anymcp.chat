@@ -72,10 +72,14 @@ const note = () =>
     "Your replies show in a small chat panel: keep them short, simple markdown, no tables.",
   ].filter(Boolean).join(" ");
 
-let child = null;
-function runTurn(text, images, send) {
-  const confirmed = /^yes\b/i.test(text.trim());
+// One live `claude` process, kept open between messages (as Agent Keyboard does): each message is a line on its
+// stdin and ends at its `result`. It closes after IDLE_MS without a turn, or when the confirm mode changes
+// (CONFIRM tools are only allowed right after a "Yes", and the tool list is fixed per process).
+const IDLE_MS = 45_000;
+let live = null; // { c, confirmed, onEvent, idleT, err }
+function spawnLive(confirmed) {
   const sessionArgs = state.session ? ["--resume", state.session] : ["--session-id", (state.session = crypto.randomUUID())];
+  save();
   const args = [
     "-p", ...sessionArgs,
     "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
@@ -88,58 +92,128 @@ function runTurn(text, images, send) {
     ...(E.MODEL ? ["--model", E.MODEL] : []),
   ];
   const { MCP_TOKEN, ...env } = E; // the CLI reads the token from mcp.json, not env
+  const l = { c: spawn("claude", args, { cwd: WORK, env, stdio: ["pipe", "pipe", "pipe"] }), confirmed, onEvent: null, idleT: null, err: "" };
+  let buf = "";
+  l.c.on("error", (e) => (l.err += e.message)); // e.g. claude missing: "close" still follows
+  l.c.stdin.on("error", () => {}); // it died before reading: "close" reports it
+  l.c.stderr.on("data", (d) => (l.err += d).length > 4000 && (l.err = l.err.slice(-4000)));
+  l.c.stdout.on("data", (d) => {
+    buf += d;
+    let i;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, i);
+      buf = buf.slice(i + 1);
+      try { l.onEvent?.(JSON.parse(line)); } catch {}
+    }
+  });
+  l.c.on("close", () => {
+    if (live === l) live = null;
+    l.onEvent?.({ type: "closed" });
+  });
+  return l;
+}
+function closeLive(signal = "SIGTERM") {
+  if (!live) return;
+  clearTimeout(live.idleT);
+  live.c.kill(signal);
+  live = null;
+}
+
+// Rotation, as Agent Keyboard: a fresh conversation past 150k tokens of context, or after an hour idle past 60k;
+// it starts with the last few messages quoted. A turn stops past 300k, or at 20 identical tool calls in a row.
+const rotate = (u) => u && (u.ctx > 150_000 || (Date.now() - u.at > 3600e3 && u.ctx > 60_000));
+const handoff = (h) => {
+  const recent = h.filter((m) => m.text?.trim()).slice(-6);
+  return recent.length ? `Earlier in this chat (for context)\n${recent.map((m) => `${m.role}: ${JSON.stringify(m.text.slice(0, 500))}`).join("\n")}\nEnd of earlier context.\n\n` : "";
+};
+
+function runTurn(text, images, send) {
+  const confirmed = /^yes\b/i.test(text.trim()) || !CONFIRM.length;
+  if (live && live.confirmed !== confirmed) closeLive();
+  const l = (live ??= spawnLive(confirmed));
+  clearTimeout(l.idleT);
+  const content = [...images.map((i) => ({ type: "image", source: { type: "base64", media_type: i.type, data: i.data } })), ...(text ? [{ type: "text", text }] : [])];
+  const names = new Map(), tools = [];
+  let repeat = "", repeats = 0, stopped = null, ctx = 0;
   return new Promise((resolve) => {
-    const c = (child = spawn("claude", args, { cwd: WORK, env, stdio: ["pipe", "pipe", "pipe"] }));
-    // The message goes in on stdin so it can carry photos.
-    const content = [...images.map((i) => ({ type: "image", source: { type: "base64", media_type: i.type, data: i.data } })), ...(text ? [{ type: "text", text }] : [])];
-    c.stdin.end(JSON.stringify({ type: "user", message: { role: "user", content } }) + "\n");
-    const names = new Map(), tools = [];
-    let buf = "", err = "", result = null;
-    c.stderr.on("data", (d) => (err += d).length > 4000 && (err = err.slice(-4000)));
-    c.stdout.on("data", (d) => {
-      buf += d;
-      let i;
-      while ((i = buf.indexOf("\n")) >= 0) {
-        const line = buf.slice(0, i);
-        buf = buf.slice(i + 1);
-        let ev;
-        try { ev = JSON.parse(line); } catch { continue; }
-        if (ev.type === "stream_event" && ev.event?.delta?.type === "text_delta") send({ type: "text", text: ev.event.delta.text });
-        else if (ev.type === "assistant") {
-          for (const b of ev.message?.content ?? []) {
-            if (b.type !== "tool_use") continue;
-            const name = String(b.name).replace(`mcp__${MCP}__`, "");
-            names.set(b.id, name);
-            tools.push(name);
-            send({ type: "tool", name });
-          }
-        } else if (ev.type === "user") {
-          for (const b of ev.message?.content ?? []) {
-            const name = b.type === "tool_result" && names.get(b.tool_use_id);
-            if (name && !b.is_error && !readOnly.has(name)) send({ type: "changed", tool: name });
-          }
-        } else if (ev.type === "result") result = ev;
+    const stop = (why) => ((stopped = why), l === live && closeLive("SIGKILL"));
+    l.onEvent = (ev) => {
+      if (ev.type === "stream_event" && ev.event?.delta?.type === "text_delta") send({ type: "text", text: ev.event.delta.text });
+      else if (ev.type === "assistant") {
+        const u = ev.message?.usage;
+        if (u) ctx = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+        if (ctx > 300_000) stop("Stopped: the conversation passed 300k tokens.");
+        for (const b of ev.message?.content ?? []) {
+          if (b.type !== "tool_use") continue;
+          const name = String(b.name).replace(`mcp__${MCP}__`, "");
+          names.set(b.id, name);
+          tools.push(name);
+          send({ type: "tool", name });
+          const key = JSON.stringify([b.name, b.input]);
+          repeats = key === repeat ? repeats + 1 : 1;
+          repeat = key;
+          if (repeats >= 20) stop("Stopped: 20 identical tool calls in a row.");
+        }
+      } else if (ev.type === "user") {
+        for (const b of ev.message?.content ?? []) {
+          const name = b.type === "tool_result" && names.get(b.tool_use_id);
+          if (name && !b.is_error && !readOnly.has(name)) send({ type: "changed", tool: name });
+        }
+      } else if (ev.type === "result" || ev.type === "closed") {
+        l.onEvent = null;
+        if (ev.type === "result") l.idleT = setTimeout(() => l === live && closeLive(), IDLE_MS);
+        if (ctx) state.usage = { ctx, at: Date.now() };
+        resolve({ result: ev.type === "result" ? ev : null, err: l.err, tools, stopped });
       }
-    });
-    c.on("close", (code) => {
-      child = null;
-      resolve({ result, code, err, tools });
-    });
+    };
+    l.c.stdin.write(JSON.stringify({ type: "user", message: { role: "user", content } }) + "\n");
   });
 }
 
 async function turn(text, images, send) {
+  if (rotate(state.usage)) {
+    closeLive();
+    text = handoff(state.history.slice(0, -1)) + text;
+    Object.assign(state, { session: null, usage: null });
+  }
   let r = await runTurn(text, images, send);
-  if (!r.result && /No conversation found/i.test(r.err)) {
+  if (!r.result && !r.stopped && /No conversation found/i.test(r.err)) {
     state.session = null; // the CLI lost the session: start a new one
     r = await runTurn(text, images, send);
   }
+  if (cancelled) return { tools: r.tools, error: "Stopped." };
+  if (r.stopped) return { tools: r.tools, error: r.stopped };
   if (!r.result || r.result.is_error) {
-    console.error("turn failed:", r.code, r.err.slice(-500));
+    console.error("turn failed:", r.err.slice(-500));
     return { tools: r.tools, error: r.result?.result || "The agent stopped unexpectedly. Try again." };
   }
   return { tools: r.tools, reply: r.result.result ?? "" };
 }
+
+// The running turn, kept so a reloaded page can re-attach (GET /stream) and replay what it missed.
+let job = null, cancelled = false; // job: { frames, subs: Set<res>, done }
+const frame = (res, f) => res.writableEnded || res.write(`data: ${JSON.stringify(f)}\n\n`);
+function attach(res) {
+  res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+  for (const f of job.frames) frame(res, f);
+  if (job.done) return res.end();
+  job.subs.add(res);
+  const ping = setInterval(() => res.writableEnded || res.write(": ping\n\n"), 15_000);
+  res.on("close", () => (clearInterval(ping), job?.subs.delete(res)));
+}
+async function startJob(text, images) {
+  const j = (job = { frames: [], subs: new Set(), done: false });
+  cancelled = false;
+  const send = (f) => (j.frames.push(f), j.subs.forEach((r) => frame(r, f)));
+  const out = await turn(text, images, send);
+  state.history.push({ role: "assistant", text: out.reply ?? "", tools: out.tools, error: out.error, ts: Date.now() });
+  save();
+  j.done = true;
+  send(out.error ? { type: "error", error: out.error } : { type: "done", text: out.reply });
+  j.subs.forEach((r) => r.end());
+  // The turn finishes (and lands in history) even if every page went away.
+}
+const busy = () => !!job && !job.done;
 
 // ---- HTTP ----
 const json = (res, status, body) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
@@ -160,19 +234,26 @@ http
     }
     if (req.method === "OPTIONS") return res.writeHead(204).end();
     const url = new URL(req.url, "http://x");
-    if (url.pathname === "/health") return json(res, 200, { ok: true, busy: !!child });
+    if (url.pathname === "/health") return json(res, 200, { ok: true, busy: busy() });
 
     const token = (req.headers.authorization || "").replace(/^Bearer /i, "");
     if (!(await verify(token))) return json(res, 401, { error: "unauthorized" });
 
     try {
-      if (req.method === "GET" && url.pathname === "/conversation") return json(res, 200, { history: state.history, busy: !!child });
+      if (req.method === "GET" && url.pathname === "/conversation") {
+        // Newest first pages of 40: ?before=<index> for older ones; start is the first message's index.
+        const end = Math.min(Number(url.searchParams.get("before")) || state.history.length, state.history.length);
+        const start = Math.max(0, end - 40);
+        return json(res, 200, { history: state.history.slice(start, end), start, busy: busy() });
+      }
+      if (req.method === "GET" && url.pathname === "/stream") return job ? attach(res) : json(res, 404, { error: "no turn" });
       if (req.method === "POST" && url.pathname === "/cancel") {
-        child?.kill("SIGTERM");
+        if (busy()) (cancelled = true), closeLive("SIGKILL");
         return json(res, 200, { ok: true });
       }
       if (req.method === "POST" && url.pathname === "/restart") {
-        if (child) return json(res, 409, { error: "busy" });
+        if (busy()) return json(res, 409, { error: "busy" });
+        closeLive();
         state = { session: null, history: [] };
         save();
         return json(res, 200, { ok: true });
@@ -184,19 +265,11 @@ http
         const images = (Array.isArray(body.images) ? body.images : []).slice(0, 4)
           .filter((i) => /^image\/(jpeg|png|gif|webp)$/.test(i?.type) && typeof i.data === "string" && i.data.length < 3_000_000);
         if (!text && !images.length) return json(res, 400, { error: "empty message" });
-        if (child) return json(res, 409, { error: "busy" });
+        if (busy()) return json(res, 409, { error: "busy" });
         state.history.push({ role: "user", text, ...(images.length ? { photos: images.length } : {}), ts: Date.now() });
         save();
-        res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
-        // The turn finishes (and lands in history) even if the page goes away.
-        const send = (f) => res.writableEnded || res.write(`data: ${JSON.stringify(f)}\n\n`);
-        const ping = setInterval(() => res.writableEnded || res.write(": ping\n\n"), 15_000);
-        const out = await turn(text, images, send);
-        clearInterval(ping);
-        state.history.push({ role: "assistant", text: out.reply ?? "", tools: out.tools, error: out.error, ts: Date.now() });
-        save();
-        send(out.error ? { type: "error", error: out.error } : { type: "done", text: out.reply });
-        return res.end();
+        startJob(text, images).catch((e) => console.error("turn:", e));
+        return attach(res);
       }
       json(res, 404, { error: "not found" });
     } catch (e) {
