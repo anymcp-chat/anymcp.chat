@@ -8,7 +8,7 @@
 //   anymcp.open()
 //   anymcp.disable()        turn the agent off, as the menu's Turn off does (deletes its Sprite); resolves after the anymcp:status
 //   anymcp.demo(scene, { loop })  a scripted show in the real bar, for a landing page (no sign-in, no calls to anymcp):
-//     scene = [{ user: "text" }, { tools: ["get_page", "save_page"], ms: 2500 }, { change: { tool: "save_page" } }, { assistant: "markdown" }, { pause: 1000 }]
+//     scene = [{ user: "text", file?: "cv.pdf" }, { tools: ["get_page", "save_page"], ms: 2500 }, { change: { tool: "save_page" } }, { assistant: "markdown" }, { pause: 1000 }]
 //     user lines type in, tools show as the working state, change fires anymcp:changed with that object as its detail. The panel docks in its window
 //     (so in a frame, beside the framed page), pauses off screen, skips the animation for reduced motion, and screen
 //     readers skip it. data-demo="/scene.json" plays a scene file on a loop; data-demo="" waits for anymcp.demo().
@@ -371,7 +371,7 @@
       if (o.thumbs?.length) b.append(thumbs(o.thumbs));
       else if (o.photos)
         b.append(l("div", "ak-t-attach", (a) => a.append(icon("camera", 11), l("span", "", (s) => (s.textContent = o.photos === 1 ? "1 photo" : `${o.photos} photos`)))));
-      if (o.files) b.append(l("div", "ak-t-attach", (a) => a.append(icon("paperclip", 11), l("span", "", (s) => (s.textContent = o.files === 1 ? "1 file" : `${o.files} files`)))));
+      if (o.files) b.append(l("div", "ak-t-attach", (a) => a.append(icon("paperclip", 11), l("span", "", (s) => (s.textContent = typeof o.files === "string" ? o.files : o.files === 1 ? "1 file" : `${o.files} files`)))));
       b.append(l("div", "", (d) => d.append(l("span", "", (s) => (s.textContent = text)))));
       return row("user", ">", b);
     }
@@ -1037,7 +1037,7 @@
           for (const ch of String(s.user)) if ((ta.value += ch), grow(), await wait(28 + Math.random() * 40), !go()) return;
           await wait(400);
           (ta.value = ""), grow();
-          history.push({ role: "user", text: s.user });
+          history.push({ role: "user", text: s.user, files: s.file });
           busy = true;
           job = { phase: "sending", startedAt: Date.now(), line: "", text: "", parts: [], tools: [] };
           render();
