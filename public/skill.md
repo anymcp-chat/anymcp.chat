@@ -53,7 +53,7 @@ Add this to the pages where signed-in users should have the agent, and return th
 <script src="https://anymcp.chat/bar.js" defer></script>
 ```
 
-- The bar stays hidden until the user turns the agent on.
+- The bar stays hidden until the user turns the agent on, unless you turn on invite mode (below).
 - If `token` only works after sign-in finishes, call `anymcp.refresh()` after sign-in and after sign-out.
 - Optional attributes: `data-label` (the idle text), `data-theme="light|dark"`, `data-accent="#hex"`.
 - Listen for `window.addEventListener("anymcp:changed", ...)` and reload the data on screen.
@@ -62,6 +62,8 @@ Add this to the pages where signed-in users should have the agent, and return th
 ## 5. An "Enable agent" switch
 
 In the user's settings, add a control that creates a new MCP token for that user and calls `anymcp.enable(token)`. The bar opens and walks them through connecting Fly.io and Claude, which takes a couple of minutes. Explain that it's optional. Next to it, while the agent is on, add a "Turn off" button that asks to confirm, then calls `await anymcp.disable()`: it deletes the user's agent computer (their Sprite), its chat and its Claude sign-in, the same as Turn off in the bar's menu. Either way, when `anymcp:status` reports `on: false`, revoke the token.
+
+Optional, invite mode: add `data-offer="Get your own AI here"` to the script tag (an empty value uses the default text), or call `anymcp.offer(true)` only on the pages where it makes sense (`anymcp.offer(false)` turns it off). While the user is signed in and has no agent, the bar shows that text. Tapping it explains the agent and offers Turn on, Not now and Don't show again. Don't show again lasts on that device until you call `anymcp.offer(true)`, so call it from the settings Turn on as well. Turn on fires `anymcp:enable-request` on `window`. Handle it the same way as the settings switch: revoke any old token, create a new one, call `anymcp.enable(token)`, and the panel continues into setup. If nothing calls `enable` within 10 s, the panel shows an error that links to `data-offer-href` (e.g. your settings page). Call `preventDefault()` on the event if you'd rather take it from there yourself. `anymcp:status` includes `offered: true` while the invite shows.
 
 ## Check it
 
