@@ -108,7 +108,7 @@ footer .logo{margin-bottom:12px}
       <a class="btn primary" href="https://minmax.page">See it on <span class="wordmark"><svg aria-hidden="true"><use href="#mm"/></svg><span class="vh">m</span>inmax.page</span></a>
       <a class="btn" href="#how">How it works</a>
     </div>
-    <iframe class="demo" src="/demo?frame" title="Demo: the anymcp bar editing an example page (made up, nothing is saved)" loading="lazy"></iframe>
+    <iframe class="demo" src="/demo?frame" title="Demo: the anymcp.chat bar editing an example page (made up, nothing is saved)" loading="lazy"></iframe>
     <div class="snippet">
       <div class="snippet-bar"><span>Paste into Claude Code, Codex or Cursor</span><button class="btn sm" type="button" id="copy">Copy</button></div>
 <pre id="code" style="white-space:pre-wrap">Add anymcp.chat to this app. Follow https://anymcp.chat/skill.md</pre>
@@ -157,7 +157,7 @@ footer .logo{margin-bottom:12px}
       <div class="card"><div class="ic" aria-hidden="true">⌘</div><h3>Only what the token allows</h3><p>The agent can do exactly what that user's own token lets it do. No more.</p></div>
       <div class="card"><div class="ic" aria-hidden="true">∅</div><h3>No shell, files or web</h3><p>Claude is limited to your MCP's tools.</p></div>
       <div class="card"><div class="ic" aria-hidden="true">✓</div><h3>"Yes" first</h3><p>Sensitive tools you list, like publishing or contacting people, need the user's "Yes".</p></div>
-      <div class="card"><div class="ic" aria-hidden="true">⚿</div><h3>Their keys stay theirs</h3><p>Users' Claude credentials stay in their own Sprite, never with anymcp or your app.</p></div>
+      <div class="card"><div class="ic" aria-hidden="true">⚿</div><h3>Their keys stay theirs</h3><p>Users' Claude credentials stay in their own Sprite, never with anymcp.chat or your app.</p></div>
     </div>
   </div>
 </section>
@@ -175,11 +175,11 @@ footer .logo{margin-bottom:12px}
     <p class="eyebrow">Questions</p>
     <h2>The short answers.</h2>
     <div class="faq">
-      <details><summary>Do my users need an anymcp account?</summary><p>No. Their identity comes from your app's session: the bar sends your session token, and anymcp verifies it with your JWKS.</p></details>
+      <details><summary>Do my users need an anymcp.chat account?</summary><p>No. Their identity comes from your app's session: the bar sends your session token, and anymcp.chat verifies it with your JWKS.</p></details>
       <details><summary>What does it cost?</summary><p>Nothing for your app. Users bring their own Claude and a free Fly account (Fly asks for a card). For users without a Claude subscription, pay-as-you-go is planned.</p></details>
       <details><summary>Can the bar match my brand?</summary><p>Yes, and by default it matches your page: a light bar on dark pages and a dark one on light pages, in your brand color. To set them yourself, pass your logo (<code>data-logo</code>; animated SVG, WebP and GIF play), an accent color (<code>data-accent</code>, or <code>rainbow</code>), light or dark (<code>data-theme</code>) and the idle text (<code>data-label</code>). Without a logo, the bar shows ours.</p></details>
-      <details><summary>How is this different from Agent Keyboard?</summary><p>Agent Keyboard gives a site's owner an agent that edits the site's code. anymcp gives each of your users an agent that edits their own data through your MCP.</p></details>
-      <details><summary>How do I get it?</summary><p>Paste the prompt at the top into your coding agent. There's no signup: anymcp reads <code>/.well-known/anymcp.json</code> from your domain, and serving that file is how we know the app is yours.</p></details>
+      <details><summary>How is this different from Agent Keyboard?</summary><p>Agent Keyboard gives a site's owner an agent that edits the site's code. anymcp.chat gives each of your users an agent that edits their own data through your MCP.</p></details>
+      <details><summary>How do I get it?</summary><p>Paste the prompt at the top into your coding agent. There's no signup: anymcp.chat reads <code>/.well-known/anymcp.json</code> from your domain, and serving that file is how we know the app is yours.</p></details>
     </div>
   </div>
 </section>

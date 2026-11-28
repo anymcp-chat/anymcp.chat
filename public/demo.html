@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<title>The anymcp bar on a scripted run</title>
+<title>The anymcp.chat bar on a scripted run</title>
 <meta name="robots" content="noindex">
 <style>
 body{margin:0;font:16px/1.6 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#17171c;background:#fff}
@@ -25,7 +25,7 @@ iframe{display:block;width:100%;height:640px;border:1px solid #e7e5e1;border-rad
 <script>
 // /demo frames itself; /demo?frame is the made-up page with the bar on a scripted run.
 if (location.search !== "?frame") {
-  document.body.innerHTML = '<main><h1>The real bar on a scripted run</h1><p>Attach a CV, and the page fills in. A made-up example: no sign-in, nothing is saved.</p><iframe src="/demo?frame" title="Demo: the anymcp bar editing an example page" loading="lazy"></iframe></main>';
+  document.body.innerHTML = '<main><h1>The real bar on a scripted run</h1><p>Attach a CV, and the page fills in. A made-up example: no sign-in, nothing is saved.</p><iframe src="/demo?frame" title="Demo: the anymcp.chat bar editing an example page" loading="lazy"></iframe></main>';
   const w = Object.assign(document.createElement("script"), { src: "https://ak-anymcp-chat-b5dxn.sprites.app/widget.js", defer: true });
   Object.assign(w.dataset, { site: "anymcp-chat", accent: "rainbow", summon: "signed-out" });
   document.body.append(w);
