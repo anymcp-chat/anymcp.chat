@@ -448,7 +448,7 @@
         : `<p>Turn on your agent with your Claude setup saved in <strong>${esc(f.provider || f.label)}</strong>? It runs in your Fly account${f.needsFly ? " (you sign in to Fly.io next)" : ""}. Fly might cost a little, but its free plan should cover it.</p><div class="ak-opts">${retryOpt("yes", "Turn it on")}${retryOpt("keep", "Cancel")}</div>`;
     if (f.step === "claude" && f.loginUrl)
       return `${err}<p><strong>Step 2 of 2.</strong> Sign in to Claude, then paste the code it shows you into the box at the bottom of this panel \u2193</p>${linkOpt("Sign in to Claude", f.loginUrl)}<div class="ak-opts"><button type="button" class="ak-opt" data-renew>Get a new link</button></div>`;
-    return `${err}<p>${esc(f.detail || "Setting up your agent")}\u2026</p>`;
+    return `${err}<p>${esc(f.detail || "Setting up your agent")}\u2026</p>${f.ak && !f.update && f.provider ? `<p>It uses your Claude setup saved in ${esc(f.provider)} and runs in your Fly account. Fly might cost a little, but its free plan should cover it.</p>` : ""}`;
   }
   let codeFocused = false;
   const codeStep = () => !agent && flow?.step === "claude" && !!flow.loginUrl;
@@ -896,7 +896,7 @@
         // The tap on Turn on inside the provider's own page is the consent, and the code never leaves the page:
         // no tab and no "Turn on with …?" question. setup() resolves once the provider has made the handoff.
         const h = new URLSearchParams(new URL(flow.akUrl).hash.slice(1)), provider = flow.provider;
-        (flow = { step: "wait", detail: "Turning on" }), expand();
+        (flow = { step: "wait", detail: "Turning on", ak: true, provider }), expand();
         try {
           await window.anymcp.setup({ code: h.get("code"), app: h.get("app") });
           ({ flow } = await svc("/api/confirm", { ok: true }));
