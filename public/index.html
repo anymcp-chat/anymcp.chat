@@ -58,6 +58,7 @@ h3{font-size:15px;font-weight:600;margin:0 0 6px}
 .snippet-bar{display:flex;align-items:center;justify-content:space-between;padding:8px 8px 8px 16px;border-bottom:1px solid var(--line);font:500 12px var(--mono);color:var(--mute)}
 .snippet pre{margin:0;padding:16px;overflow-x:auto;font:13px/1.7 var(--mono);font-variant-ligatures:none}
 .snippet .t{color:#a3368d}.snippet .a{color:#1c6fd1}.snippet .s{color:#1d7f46}
+.demo{display:block;width:100%;max-width:1000px;height:600px;margin:48px auto 0;border:1px solid var(--line);border-radius:14px;background:#fff;box-shadow:0 1px 0 rgba(0,0,0,.02),0 12px 40px -20px rgba(23,23,28,.18)}
 .note{font-size:14px;color:var(--mute);margin:14px auto 0;max-width:760px}
 code{font:.9em var(--mono);font-variant-ligatures:none;background:var(--bg2);border:1px solid var(--line);border-radius:5px;padding:1px 5px}
 .flow{list-style:none;padding:0;margin:48px auto 0;max-width:440px;display:flex;flex-direction:column;align-items:center}
@@ -84,6 +85,7 @@ footer .logo{margin-bottom:12px}
   section{padding:64px 0}.hero{padding:40px 0 48px}
   .cards{grid-template-columns:1fr}
   .snippet pre{font-size:12px}
+  .demo{height:520px}
 }
 @media (prefers-reduced-motion:reduce){.grad,.lg-d,.lg-c,.wm-d{animation:none}html{scroll-behavior:auto}.btn{transition:none}}
 </style>
@@ -105,6 +107,7 @@ footer .logo{margin-bottom:12px}
       <a class="btn primary" href="https://minmax.page">See it on <span class="wordmark"><svg aria-hidden="true"><use href="#mm"/></svg><span class="vh">m</span>inmax.page</span></a>
       <a class="btn" href="#how">How it works</a>
     </div>
+    <iframe class="demo" src="/demo?frame" title="Demo: the anymcp bar editing an example page (made up, nothing is saved)" loading="lazy"></iframe>
     <div class="snippet">
       <div class="snippet-bar"><span>Paste into Claude Code, Codex or Cursor</span><button class="btn sm" type="button" id="copy">Copy</button></div>
 <pre id="code" style="white-space:pre-wrap">Add anymcp.chat to this app. Follow https://anymcp.chat/skill.md</pre>

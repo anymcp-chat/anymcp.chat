@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<title>The anymcp bar on a scripted run</title>
+<meta name="robots" content="noindex">
+<style>
+body{margin:0;font:16px/1.6 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#17171c;background:#fff}
+main{max-width:1100px;margin:0 auto;padding:40px 24px}
+h1{font-size:28px;letter-spacing:-.02em;margin:0 0 6px}
+p{color:#55555e;margin:0 0 24px}
+iframe{display:block;width:100%;height:640px;border:1px solid #e7e5e1;border-radius:14px}
+.page{padding:48px 40px}
+.page h1{font-size:34px}
+.role{font-size:18px;color:#17171c;transition:background .6s}
+.role.new{background:#fff3b0}
+</style>
+</head>
+<body>
+<script>
+// /demo frames itself; /demo?frame is the made-up page with the bar on a scripted run.
+if (location.search !== "?frame") {
+  document.body.innerHTML = '<main><h1>The real bar on a scripted run</h1><p>Say what changed, and the page updates. A made-up example: no sign-in, nothing is saved.</p><iframe src="/demo?frame" title="Demo: the anymcp bar editing an example page" loading="lazy"></iframe></main>';
+  const w = Object.assign(document.createElement("script"), { src: "https://ak-anymcp-chat-b5dxn.sprites.app/widget.js", defer: true });
+  Object.assign(w.dataset, { site: "anymcp-chat", summon: "signed-out" });
+  document.body.append(w);
+} else {
+  document.body.innerHTML = '<div class="page"><h1>Maya Okafor</h1><p class="role" id="role">Senior engineer, Payments at Northwind, since 2023</p><p>Maya is made up.</p></div>';
+  addEventListener("anymcp:changed", (e) => {
+    const r = document.getElementById("role");
+    r.textContent = e.detail.role;
+    r.classList.toggle("new", e.detail.tool === "save_page");
+    setTimeout(() => r.classList.remove("new"), 1500);
+  });
+  const bar = Object.assign(document.createElement("script"), { src: "/bar.js" });
+  Object.assign(bar.dataset, { demo: "", tenant: "demo", accent: "rainbow" });
+  bar.onload = () => {
+    anymcp.demo([
+      { change: { role: "Senior engineer, Payments at Northwind, since 2023" } }, // each loop starts from the old page
+      { user: "I now lead the payments team at Northwind, since March" },
+      { tools: ["get_page", "save_page"], ms: 2500 },
+      { change: { tool: "save_page", role: "Lead, Payments at Northwind, since March 2026" } },
+      { assistant: "Done: **Lead, Payments** at Northwind, from March 2026, is on your page." },
+    ], { loop: true });
+  };
+  document.body.append(bar);
+}
+</script>
+</body>
+</html>
