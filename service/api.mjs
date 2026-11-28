@@ -290,6 +290,7 @@ const failed = (e) => typeof e.code === "number"; // one of ours, with a sentenc
 async function handoff(req, env) {
   const raw = await req.text();
   if (raw.length > 1e4) throw fail(413, "The request is too large.");
+  if (!env.ANYMCP_HANDOFF_SECRET) throw fail(503, "anymcp.chat isn't set up for Agent Keyboard handoffs yet.");
   if (!(await signed(env, req.headers.get("x-signature"), raw))) throw fail(401, "The request signature didn't check out.");
   let b;
   try {
@@ -503,6 +504,6 @@ export async function onRequest({ request, env, waitUntil }) {
     return await handle(request, env, cors, waitUntil);
   } catch (e) {
     console.error(request.method, new URL(request.url).pathname, e.message);
-    return send(e.code >= 400 && e.code < 500 ? e.code : 500, { error: e.message }, cors);
+    return send(e.code >= 400 && e.code < 600 ? e.code : 500, { error: e.message }, cors);
   }
 }
