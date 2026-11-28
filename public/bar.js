@@ -441,11 +441,11 @@
     if (f.step === "fly")
       return `<p><strong>${f.ak ? "Last step." : "Step 1 of 2."}</strong> Your agent runs on its own computer in your Fly.io account. It might cost a little, but Fly's free plan should cover it. Sign in there (or create an account) and paste this code. The button copies it for you.</p><pre><code>${esc(f.userCode)}</code></pre><p class="ak-expires">${expires()}</p>${linkOpt("Copy code and open Fly.io", f.verifyUrl, f.userCode)}${setupName && !f.ak ? `<p>Already use ${esc(setupName)}? Skip the sign-ins.</p><div class="ak-opts">${retryOpt("ak", `Use my ${esc(setupName)} setup`)}</div>` : ""}`;
     if (f.step === "ak")
-      return `<p>It reuses your ${esc(f.provider)} setup: its Fly account and Claude plan. Fly might cost a little, but its free plan should cover it.</p><p>Turn it on at ${esc(f.provider)}: sign in there if you need to, check what's shared and tap Turn on. Then come back here.</p>${linkOpt(`Open ${f.provider}`, f.akUrl)}<div class="ak-opts">${f.update ? retryOpt("keep", "Keep my current setup") : retryOpt("fly", "Use my own Fly and Claude instead")}</div>`;
+      return `<p>Turn it on at ${esc(f.provider)}: sign in there if you need to, check what's shared and tap Turn on. Then come back here.</p>${linkOpt(`Open ${f.provider}`, f.akUrl)}<div class="ak-opts">${f.update ? retryOpt("keep", "Keep my current setup") : retryOpt("fly", "Use my own Fly and Claude instead")}</div>`;
     if (f.step === "confirm")
       return f.update
         ? `<p>Switch your agent's Claude to <strong>${esc(f.label)}</strong>?</p><div class="ak-opts">${retryOpt("yes", "Switch")}${retryOpt("keep", "Keep my current setup")}</div>`
-        : `<p>Turn on your agent with <strong>${esc(f.label)}</strong>? It runs in your Fly account${f.needsFly ? " (you sign in to Fly.io next)" : ""} and uses that Claude.</p><div class="ak-opts">${retryOpt("yes", "Turn it on")}${retryOpt("keep", "Cancel")}</div>`;
+        : `<p>Turn on your agent with <strong>${esc(f.label)}</strong>? It runs in your Fly account${f.needsFly ? " (you sign in to Fly.io next)" : ""} and uses that Claude. Fly might cost a little, but its free plan should cover it.</p><div class="ak-opts">${retryOpt("yes", "Turn it on")}${retryOpt("keep", "Cancel")}</div>`;
     if (f.step === "claude" && f.loginUrl)
       return `${err}<p><strong>Step 2 of 2.</strong> Sign in to Claude, then paste the code it shows you into the box at the bottom of this panel \u2193</p>${linkOpt("Sign in to Claude", f.loginUrl)}<div class="ak-opts"><button type="button" class="ak-opt" data-renew>Get a new link</button></div>`;
     return `${err}<p>${esc(f.detail || "Setting up your agent")}\u2026</p>`;
