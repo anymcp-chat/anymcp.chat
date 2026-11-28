@@ -132,7 +132,11 @@ function runTurn(text, images, send) {
   if (live && live.confirmed !== confirmed) closeLive();
   const l = (live ??= spawnLive(confirmed));
   clearTimeout(l.idleT);
-  const content = [...images.map((i) => ({ type: "image", source: { type: "base64", media_type: i.type, data: i.data } })), ...(text ? [{ type: "text", text }] : [])];
+  const block = (i) =>
+    i.type === "application/pdf" ? { type: "document", source: { type: "base64", media_type: i.type, data: i.data }, title: i.name }
+    : i.type === "text/plain" ? { type: "document", source: { type: "text", media_type: i.type, data: Buffer.from(i.data, "base64").toString("utf8") }, title: i.name }
+    : { type: "image", source: { type: "base64", media_type: i.type, data: i.data } };
+  const content = [...images.map(block), ...(text ? [{ type: "text", text }] : [])];
   const names = new Map(), tools = [];
   let repeat = "", repeats = 0, stopped = null, ctx = 0;
   return new Promise((resolve) => {
@@ -219,7 +223,7 @@ const busy = () => !!job && !job.done;
 const json = (res, status, body) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
 async function readBody(req) {
   let s = "";
-  for await (const c of req) if ((s += c).length > 12_000_000) throw new Error("too large");
+  for await (const c of req) if ((s += c).length > 30_000_000) throw new Error("too large");
   return JSON.parse(s || "{}");
 }
 
@@ -261,12 +265,14 @@ http
       if (req.method === "POST" && url.pathname === "/messages") {
         const body = await readBody(req);
         const text = String(body.text ?? "").trim().slice(0, 8000);
-        // Up to 4 photos, base64, already shrunk by the bar.
+        // Up to 4 attachments, base64: photos (already shrunk by the bar), PDFs and text files.
         const images = (Array.isArray(body.images) ? body.images : []).slice(0, 4)
-          .filter((i) => /^image\/(jpeg|png|gif|webp)$/.test(i?.type) && typeof i.data === "string" && i.data.length < 3_000_000);
+          .filter((i) => /^(image\/(jpeg|png|gif|webp)|application\/pdf|text\/plain)$/.test(i?.type) && typeof i.data === "string" && i.data.length < 7_000_000)
+          .map((i) => ({ type: i.type, data: i.data, ...(i.type.startsWith("image/") ? {} : { name: String(i.name || "attachment").slice(0, 200) }) }));
         if (!text && !images.length) return json(res, 400, { error: "empty message" });
         if (busy()) return json(res, 409, { error: "busy" });
-        state.history.push({ role: "user", text, ...(images.length ? { photos: images.length } : {}), ts: Date.now() });
+        const n = images.filter((i) => i.type.startsWith("image/")).length;
+        state.history.push({ role: "user", text, ...(n ? { photos: n } : {}), ...(images.length > n ? { files: images.length - n } : {}), ts: Date.now() });
         save();
         startJob(text, images).catch((e) => console.error("turn:", e));
         return attach(res);
