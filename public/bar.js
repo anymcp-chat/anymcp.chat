@@ -407,7 +407,7 @@
     if (next !== undefined) markChosen(box, next);
     return box;
   }
-  // anymcp's mark: corner frame, sparkle and a rainbow cursor (same as /favicon.svg), in currentColor
+  // anymcp's mark: corner frame, sparkle and a rainbow cursor (the original favicon), in currentColor
   function mark(cls) {
     // data-logo="https://…": the host's logo instead of ours (mini bar and empty panel).
     return l("img", cls, (i) => ((i.src = script.dataset.logo || `${SERVICE}/bar-logo.svg`), (i.alt = ""), (i.style.objectFit = "contain")));
