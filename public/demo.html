@@ -35,7 +35,7 @@ if (location.search !== "?frame") {
     setTimeout(() => r.classList.remove("new"), 1500);
   });
   const bar = Object.assign(document.createElement("script"), { src: "/bar.js" });
-  Object.assign(bar.dataset, { demo: "", tenant: "demo", accent: "rainbow" });
+  Object.assign(bar.dataset, { demo: "", tenant: "demo", accent: "rainbow", logo: "https://minmax.page/favicon.svg?v=2" });
   bar.onload = () => {
     anymcp.demo([
       { change: { role: "Senior engineer, Payments at Northwind, since 2023" } }, // each loop starts from the old page
