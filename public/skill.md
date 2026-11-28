@@ -42,6 +42,7 @@ Serve this file at `https://<host>/.well-known/anymcp.json`, where `<host>` is t
 - Required: `mcpUrl` and `jwksUrl` (both https). Set `iss` and `aud` whenever your JWTs have them.
 - `confirm`: tools that can't run until the user says "Yes" (publishing, sending things, deleting, payments).
 - `model` is `sonnet`, `haiku` or `opus`. `maxBudgetUsd` is per message, at most 2, and is paid from the user's own Claude plan.
+- Optional `setup`: `{"name": "Agent Keyboard", "url": "https://agentkeyboard.com/anymcp"}`. Only if your users have their Claude (and maybe Fly) at a platform that offers an anymcp handoff. The bar then offers "Use my {name} setup" and opens `url` (https) with a one-time code. Leave it out and the button never shows.
 - anymcp caches the file for about 5 minutes. An agent keeps the settings it was turned on with, so a user picks up changes by turning the agent off and on again.
 
 ## 4. The bar

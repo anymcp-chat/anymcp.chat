@@ -29,11 +29,11 @@ Tools in `CONFIRM_TOOLS` are blocked unless the user's message starts with "Yes"
 
 ## Service API (`/api/*?tenant=<id>`, `Authorization: Bearer <the user's SaaS session JWT>`)
 - `GET /api/agent` → `{agent: {url, status, ak?} | null, flow}`. `flow.step` is one of starting, fly (`userCode`, `verifyUrl`, `expiresIn` seconds), ak (`akUrl`), confirm (`label`), sprite, claude (`loginUrl`), connector, install, or error. Each call during setup advances it by one step, so the bar polls it every 3 s.
-- `POST /api/enable {mcpToken}` starts the flow. `mcpToken` is the user's token for the SaaS's MCP. With `ak: true` it waits for Agent Keyboard instead: `akUrl` opens agentkeyboard.com with a one-time code (10 min) tied to this user, in the URL's fragment. With an agent Agent Keyboard set up already on, `ak: true` switches its Claude instead (`flow.update`).
-- `POST /api/confirm {ok}`: the user's yes or no to Agent Keyboard's offer (step confirm). No keeps the agent's current setup.
+- `POST /api/enable {mcpToken}` starts the flow. `mcpToken` is the user's token for the SaaS's MCP. With `ak: true` (only for apps whose anymcp.json has `setup`) it waits for that setup provider instead: `akUrl` opens `setup.url` with a one-time code (10 min) tied to this user, in the URL's fragment (`#code=…&app=…`). With an agent that provider set up already on, `ak: true` switches its Claude instead (`flow.update`). `GET /api/agent` returns `setup` (the provider's name) so the bar shows "Use my {name} setup" only there.
+- `POST /api/confirm {ok}`: the user's yes or no to the provider's offer (step confirm). No keeps the agent's current setup.
 - `POST /api/claude {code}` passes in the code from Claude's sign-in page.
-- `POST /api/agent {action: restart | update | delete}`. Delete removes the Sprite and the Claude connector (not Agent Keyboard's); the SaaS revokes its own MCP token.
-- `POST /api/handoff` (no tenant, no JWT, unsigned): Agent Keyboard's server. The one-time code is the permission. `{code, identity_assertion?, connection_id | claude: {base_url, token, model}}` offers the user that Fly and Claude; the bar asks them to confirm, then installs on `ak-anymcp-<app>-<id>`, or swaps the Claude of their Agent Keyboard agent in place (where `identity_assertion` may be left out). → `{sprite, app}` or `{error}`.
+- `POST /api/agent {action: restart | update | delete}`. Delete removes the Sprite and the Claude connector (not a setup provider's); the SaaS revokes its own MCP token.
+- `POST /api/handoff` (no tenant, no JWT, unsigned): the setup provider's server. The one-time code is the permission. `{code, identity_assertion?, connection_id | claude: {base_url, token, model}}` offers the user that Claude (and Fly); the bar asks them to confirm, then installs on `ak-anymcp-<app>-<id>`, or swaps the Claude of their provider-made agent in place (where `identity_assertion` may be left out). Without `identity_assertion` (Claude only, so `claude`, not `connection_id`), the user signs in to Fly here next and the agent installs with that Claude. → `{sprite, app}` or `{error}`.
 
 ## Embedding the bar
 ```html
