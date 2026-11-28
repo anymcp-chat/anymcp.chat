@@ -444,7 +444,7 @@
       return `<p>Turn it on at ${esc(f.provider)}: sign in there if you need to, check what's shared and tap Turn on. Then come back here.</p>${linkOpt(`Open ${f.provider}`, f.akUrl)}<div class="ak-opts">${f.update ? retryOpt("keep", "Keep my current setup") : retryOpt("fly", "Use my own Fly and Claude instead")}</div>`;
     if (f.step === "confirm")
       return f.update
-        ? `<p>Switch your agent's Claude to <strong>${esc(f.label)}</strong>?</p><div class="ak-opts">${retryOpt("yes", "Switch")}${retryOpt("keep", "Keep my current setup")}</div>`
+        ? `<p>Switch your agent's Claude to your Claude setup saved in <strong>${esc(f.provider || f.label)}</strong>?</p><div class="ak-opts">${retryOpt("yes", "Switch")}${retryOpt("keep", "Keep my current setup")}</div>`
         : `<p>Turn on your agent with your Claude setup saved in <strong>${esc(f.provider || f.label)}</strong>? It runs in your Fly account${f.needsFly ? " (you sign in to Fly.io next)" : ""}. Fly might cost a little, but its free plan should cover it.</p><div class="ak-opts">${retryOpt("yes", "Turn it on")}${retryOpt("keep", "Cancel")}</div>`;
     if (f.step === "claude" && f.loginUrl)
       return `${err}<p><strong>Step 2 of 2.</strong> Sign in to Claude, then paste the code it shows you into the box at the bottom of this panel \u2193</p>${linkOpt("Sign in to Claude", f.loginUrl)}<div class="ak-opts"><button type="button" class="ak-opt" data-renew>Get a new link</button></div>`;
