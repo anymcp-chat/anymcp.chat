@@ -312,7 +312,7 @@
     }
   }
   on(settingsBtn, "click", (e) => (e.stopPropagation(), setMenu(!menuOpen)));
-  on(overlay, "click", (e) => menuOpen && !menu.contains(e.target) && !settingsBtn.contains(e.target) && setMenu(false));
+  on(overlay, "click", (e) => menuOpen && !e.composedPath().some((n) => n === menu || n === settingsBtn) && setMenu(false));
   on(items.stop, "click", () => menuAct("stop", () => call(agent.url, "/cancel", { method: "POST" })));
   on(items.restart, "click", () =>
     menuAct("restart", async () => {
