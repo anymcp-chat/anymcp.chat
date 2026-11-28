@@ -442,7 +442,7 @@
     if (f.step === "fly")
       return `<p><strong>Step 1 of 2.</strong> Your agent runs on its own computer at Fly.io. Sign in there (or create an account) and paste this code. The button copies it for you.</p><pre><code>${esc(f.userCode)}</code></pre><p class="ak-expires">${expires()}</p>${linkOpt("Copy code and open Fly.io", f.verifyUrl, f.userCode)}`;
     if (f.step === "claude" && f.loginUrl)
-      return `${err}<p><strong>Step 2 of 2.</strong> Sign in to Claude, then paste the code it shows you into the box at the bottom of this panel \u2193</p>${linkOpt("Sign in to Claude", f.loginUrl)}`;
+      return `${err}<p><strong>Step 2 of 2.</strong> Sign in to Claude, then paste the code it shows you into the box at the bottom of this panel \u2193</p>${linkOpt("Sign in to Claude", f.loginUrl)}<div class="ak-opts"><button type="button" class="ak-opt" data-renew>Get a new link</button></div>`;
     return `${err}<p>${esc(f.detail || "Setting up your agent")}\u2026</p>`;
   }
   let codeFocused = false;
@@ -533,6 +533,7 @@
     if (b.dataset.copy) navigator.clipboard?.writeText(b.dataset.copy).catch(() => {});
     if (b.dataset.href) return void window.open(b.dataset.href, "_blank", "noopener");
     if (b.hasAttribute("data-retry")) return void enable(mcpToken, b.dataset.retry);
+    if (b.hasAttribute("data-renew")) return void submitCode({ renew: true });
     if (b.dataset.offer) return void offerAct(b.dataset.offer);
     const t = (b.dataset.send || b.textContent || "").trim();
     if (!t) return;
@@ -764,7 +765,7 @@
   function send() {
     if (voice === "live") stopVoice();
     const text = ta.value.trim();
-    if (codeStep()) return void (text && submitCode(text));
+    if (codeStep()) return void (text && submitCode({ code: text }));
     if (!agent) return;
     if (photos.some((p) => p.status === "processing")) return void note("Attachment still uploading\u2026", true);
     const ready = photos.filter((p) => p.status === "done");
@@ -870,10 +871,10 @@
     expand();
   }
 
-  async function submitCode(code) {
+  async function submitCode(data) {
     sendBtn.disabled = true;
     try {
-      ({ flow } = await svc("/api/claude", { code }));
+      ({ flow } = await svc("/api/claude", data));
       resetComposer();
     } catch (e) {
       flow = { ...flow, error: e.message };
@@ -1171,7 +1172,7 @@
     show(camBtn, !code);
     show(clipBtn, !code);
     show(micBtn, !!Rec && !code);
-    ta.placeholder = code ? "Paste the code from Claude here" : "";
+    ta.placeholder = code ? "Paste Claude's code here" : "";
     ta.classList.toggle("ak-confirm", code);
     ta.classList.toggle("ak-mask", code); // the sign-in code shows as dots
     ta.setAttribute("autocomplete", "off");

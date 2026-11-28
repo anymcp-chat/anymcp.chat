@@ -163,15 +163,7 @@ async function advance(env, flow, t) {
       return to(flow, "claude", "starting Claude sign-in");
     }
     case "claude": {
-      if (flow.loginUrl) {
-        // Waiting for the user's code (POST /api/claude). Checking the login keeps the Sprite awake,
-        // and if the Sprite stopped anyway (losing the login), start a new one.
-        const { out } = await (await api(flow)).exec(flow.sprite, "tmux has-session -t ak-login 2>/dev/null && echo up; true", { timeoutMs: 30e3 });
-        if (out.includes("up")) return;
-        await claudeLoginStart(await api(flow), flow.sprite);
-        flow.loginUrl = null;
-        return to(flow, "claude", "starting a new Claude sign-in", "The Claude sign-in timed out, so here's a new link.");
-      }
+      if (flow.loginUrl) return; // waiting for the user's code (POST /api/claude)
       const url = await claudeLoginUrl(await api(flow), flow.sprite);
       if (url) return Object.assign(flow, { loginUrl: url, detail: "" });
       if (now() - flow.since > 90e3) throw new Error(`Claude's sign-in link did not appear on the Sprite. ${await claudeLoginWhy(await api(flow), flow.sprite)}`.trim());
@@ -307,6 +299,11 @@ async function handle(req, env, cors, waitUntil) {
       return send(200, { agent: { url: agent.url, status: await status(agent) }, flow: null }, cors);
     }
     let flow = await get(env, "flows", k);
+    // Waiting for the Claude code: just wait. A short exec keeps the Sprite (and the sign-in on it) awake, without the lock.
+    if (flow?.step === "claude" && flow.loginUrl) {
+      waitUntil(api(flow).then((s) => s.exec(flow.sprite, "true", { timeoutMs: 30e3 })).catch((e) => console.error("keep awake:", e.message)));
+      return send(200, { agent: null, flow: flowView(flow) }, cors);
+    }
     if (flow && flow.step !== "error" && (await lock(env, k))) {
       try {
         const done = await advance(env, flow, t).catch((e) => void to(flow, "error", "", e.message));
@@ -352,8 +349,8 @@ async function handle(req, env, cors, waitUntil) {
     }
   }
   if (req.method === "POST" && path === "/api/claude") {
-    const { code } = await body(req);
-    if (typeof code !== "string" || !code.trim()) return send(400, { error: "code is required" }, cors);
+    const { code, renew } = await body(req); // renew: "Get a new link" instead of a code
+    if (!renew && (typeof code !== "string" || !code.trim())) return send(400, { error: "code is required" }, cors);
     // The bar's 3 s poll holds the lock for a few seconds while it checks the Sprite: wait for it rather than answer "busy".
     let got = false;
     for (let i = 0; i < 40 && !(got = await lock(env, k)); i++) await new Promise((r) => setTimeout(r, 500));
@@ -364,8 +361,14 @@ async function handle(req, env, cors, waitUntil) {
       return send(409, { error: "no Claude sign-in is waiting" }, cors);
     }
     try {
-      await claudeLoginSubmit(await api(flow), flow.sprite, code, flow.creds);
-      to(flow, "connector", "signing in to Claude");
+      if (renew) {
+        await claudeLoginStart(await api(flow), flow.sprite);
+        flow.loginUrl = null;
+        to(flow, "claude", "starting a new Claude sign-in");
+      } else {
+        await claudeLoginSubmit(await api(flow), flow.sprite, code, flow.creds);
+        to(flow, "connector", "signing in to Claude");
+      }
     } catch (e) {
       console.error("claude submit:", e.message);
       // Most likely the login on the Sprite is gone: start a new one instead of failing the whole setup.
