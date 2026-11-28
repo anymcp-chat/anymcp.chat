@@ -998,7 +998,7 @@
   const html = document.documentElement.style;
   // On app-shell pages (no page scroll), fixed elements ignore the margin; a transform on <html> keeps them in.
   // Re-applied when the move ends, in case another bar's undock cleared it meanwhile.
-  let docked = "", dockT = null, lockY = null, shell = false;
+  let docked = "", mine = false, dockT = null, lockY = null, shell = false;
   const hold = () => Object.assign(html, docked ? { width: "auto", ...(shell && { height: "100%", transform: "translateX(0)" }) } : html.marginRight ? {} : { width: "", height: "", transform: "" }); // another bar docked: leave it
   function dock(animate = true) {
     host.classList.toggle("ak-docked", wide.matches);
@@ -1011,7 +1011,8 @@
         const e = document.scrollingElement ?? document.documentElement, hidden = (el) => getComputedStyle(el).overflowY === "hidden";
         shell = !(e.scrollHeight > e.clientHeight) || hidden(document.documentElement) || hidden(document.body);
       }
-      if (w || html.marginRight === docked) html.marginRight = w;
+      if (w || (mine && html.marginRight === docked)) html.marginRight = w;
+      mine = !!w;
       docked = w;
       if (w) hold();
       dispatchEvent(new CustomEvent("agentbar:dock", { detail: { id: ID, width: w ? overlay.offsetWidth : 0 } }));
@@ -1142,6 +1143,7 @@
   addEventListener("agentbar:dock", (e) => {
     if (!e.detail?.id || e.detail.id === ID) return;
     host.style.setProperty("--ak-aside", +e.detail.width > 0 ? `${+e.detail.width}px` : "0px");
+    if (+e.detail.width > 0) mine = false; // it docked after us: the page margin is its now, even at the same width
   });
   addEventListener("agentbar:open", (e) => e.detail?.id !== ID && expanded && collapse());
   const ro = new ResizeObserver(() => pillHeight() !== sentHeight && firePill());
