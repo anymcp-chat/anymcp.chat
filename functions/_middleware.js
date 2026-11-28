@@ -28,7 +28,7 @@ nav{display:flex;justify-content:space-between;align-items:center;font-size:14px
 nav a{color:var(--mute);text-decoration:none}nav a:hover{text-decoration:underline}
 .logo{display:inline-flex;align-items:baseline;text-decoration:none;font-weight:600;font-size:17px;letter-spacing:-.02em;color:#111}
 .logo b{font-weight:600}.logo span{color:#767676;font-weight:500}
-.logo i{display:inline-block;width:.55em;height:.12em;margin-left:.1em;border-radius:1px;background:linear-gradient(90deg,#ff5b7f,#ffb347,#3ddc97,#3fa7ff,#a77bff,#ff5b7f) 0 0/200% 100%;animation:lg-d 6s linear infinite,lg-c 1.1s steps(1) infinite}@keyframes lg-d{to{background-position:-200% 0}}@keyframes lg-c{50%{opacity:0}}
+.logo i{display:inline-block;width:.55em;height:.12em;margin-left:.1em;border-radius:1px;background:linear-gradient(90deg,#ff5b7f,#ffb347,#3ddc97,#3fa7ff,#a77bff,#ff5b7f) 0 0/1.375em 100%;animation:lg-d 16s linear infinite,lg-c 1.6s steps(1) infinite}@keyframes lg-d{to{background-position:1.375em 0}}@keyframes lg-c{50%{opacity:0}}
 nav .logo:hover{text-decoration:none}
 @media (prefers-reduced-motion:reduce){.logo i{animation:none}}
 h1{font-size:36px;line-height:1.15;letter-spacing:-.03em;font-weight:600;margin:0 0 16px}
