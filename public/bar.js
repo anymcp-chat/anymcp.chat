@@ -3,7 +3,7 @@
 // Optional: data-label (idle text, default "Whatsup?"), data-theme="light|dark", data-accent="#hex" or "rainbow".
 // The host page hands it the user's session token (before or after this script loads):
 //   window.anymcp = { token: async () => jwt }   then anymcp.refresh() if set after load
-//   anymcp.enable(mcpToken)  start turning the agent on (opens the panel on the setup steps)
+//   anymcp.enable(mcpToken)  start turning the agent on (opens the panel on the setup steps; straight to the app's setup provider if it declares one)
 //   anymcp.refresh()         re-check after sign-in or sign-out
 //   anymcp.open()
 //   anymcp.disable()        turn the agent off, as the menu's Turn off does (deletes its Sprite); resolves after the anymcp:status
@@ -35,7 +35,7 @@
   let job = { phase: "idle" }; // sending | streaming {startedAt, line, lineState, text, parts} | done {summary} | error {message}
   let expanded = false, voice = "idle", menuOpen = false, pendingAct = null, offArmed = false;
   let pollT = 0, convT = 0, doneT = 0;
-  let setupName = null; // the app's setup provider (its anymcp.json `setup`), if it has one
+  let setupName = null, provWin = null; // the app's setup provider (its anymcp.json `setup`), if any; the tab opened for it in the tap
   let signedIn = false, known = false, offerText = null, offerErr = "", offerT = 0; // invite mode
   const OFFER_HREF = (() => { try { const u = new URL(script.dataset.offerHref, location.href); return /^https?:$/.test(u.protocol) ? u.href : ""; } catch { return ""; } })();
 
@@ -429,7 +429,7 @@
   const retryOpt = (what, label) => `<button type="button" class="ak-opt" data-retry="${what}">${label}</button>`;
   function setupHtml() {
     if (!flow)
-      return `<p><strong>Your own AI, right in this bar.</strong> It's your own Claude: ask in plain words and it edits your stuff here for you.</p><p>Setup takes a couple of minutes. It runs on a small computer in your own Fly.io account (the free plan works, but Fly asks for a card) and uses your own Claude plan.</p>${offerErr ? `<p>${esc(offerErr)} ${OFFER_HREF ? `<a href="${esc(OFFER_HREF)}">Turn it on in settings</a>` : "Turn it on from the app's settings."}</p>` : ""}<div class="ak-opts"><button type="button" class="ak-opt" data-offer="on"${offerT ? " disabled" : ""}>${offerT ? "Turning on\u2026" : "Turn on"}</button><button type="button" class="ak-opt" data-offer="no">Not now</button><button type="button" class="ak-opt" data-offer="hide">Don't show again</button></div>`;
+      return `<p><strong>Your own AI, right in this bar.</strong> It's your own Claude: ask in plain words and it edits your stuff here for you.</p><p>${setupName ? `It turns on with your ${esc(setupName)} setup: approve it there, then come back.` : "Setup takes a couple of minutes. It runs on a small computer in your own Fly.io account (the free plan works, but Fly asks for a card) and uses your own Claude plan."}</p>${offerErr ? `<p>${esc(offerErr)} ${OFFER_HREF ? `<a href="${esc(OFFER_HREF)}">Turn it on in settings</a>` : "Turn it on from the app's settings."}</p>` : ""}<div class="ak-opts"><button type="button" class="ak-opt" data-offer="on"${offerT ? " disabled" : ""}>${offerT ? "Turning on\u2026" : "Turn on"}</button><button type="button" class="ak-opt" data-offer="no">Not now</button><button type="button" class="ak-opt" data-offer="hide">Don't show again</button></div>`;
     const f = flow, err = f.error ? `<p>${esc(f.error)}</p>` : "";
     if (f.step === "error")
       return err + (mcpToken || f.canRetry
@@ -440,7 +440,7 @@
     if (f.step === "fly")
       return `<p><strong>${f.ak ? "Last step." : "Step 1 of 2."}</strong> Your agent runs on its own computer at Fly.io. Sign in there (or create an account) and paste this code. The button copies it for you.</p><pre><code>${esc(f.userCode)}</code></pre><p class="ak-expires">${expires()}</p>${linkOpt("Copy code and open Fly.io", f.verifyUrl, f.userCode)}${setupName && !f.ak ? `<p>Already use ${esc(setupName)}? Skip the sign-ins.</p><div class="ak-opts">${retryOpt("ak", `Use my ${esc(setupName)} setup`)}</div>` : ""}`;
     if (f.step === "ak")
-      return `<p>Turn it on at ${esc(f.provider)}: sign in there if you need to, check what's shared and tap Turn on. Then come back here.</p>${linkOpt(`Open ${f.provider}`, f.akUrl)}<div class="ak-opts">${f.update ? retryOpt("keep", "Keep my current setup") : retryOpt("fly", "Sign in to Fly and Claude instead")}</div>`;
+      return `<p>Turn it on at ${esc(f.provider)}: sign in there if you need to, check what's shared and tap Turn on. Then come back here.</p>${linkOpt(`Open ${f.provider}`, f.akUrl)}<div class="ak-opts">${f.update ? retryOpt("keep", "Keep my current setup") : retryOpt("fly", "Use my own Fly and Claude instead")}</div>`;
     if (f.step === "confirm")
       return f.update
         ? `<p>Switch your agent's Claude to <strong>${esc(f.label)}</strong>?</p><div class="ak-opts">${retryOpt("yes", "Switch")}${retryOpt("keep", "Keep my current setup")}</div>`
@@ -541,9 +541,8 @@
     if (b.dataset.href) return void window.open(b.dataset.href, "_blank", "noopener");
     if (b.dataset.retry === "ak") {
       // Open the tab in the tap (a later one gets blocked), then send it to the setup provider once the code is in.
-      const w = window.open("", "_blank");
-      if (w) w.opener = null;
-      return void enable(mcpToken, "ak").then(() => (w && flow?.step === "ak" ? w.location.replace(flow.akUrl) : w?.close()));
+      openProv();
+      return void enable(mcpToken, "ak");
     }
     if (b.dataset.retry === "yes" || b.dataset.retry === "keep") return void confirmAk(b.dataset.retry === "yes", b);
     if (b.hasAttribute("data-retry")) return void enable(mcpToken, b.dataset.retry);
@@ -863,27 +862,36 @@
     (offerT = 0), (offerErr = "");
     if (k === "on") {
       if (!dispatchEvent(new CustomEvent("anymcp:enable-request", { cancelable: true }))) return collapse(); // the host takes it from here
-      offerT = setTimeout(() => ((offerT = 0), (offerErr = "This app didn't start the setup."), render()), 10000);
+      if (setupName) openProv(); // the host calls enable() next, which goes straight to the provider
+      offerT = setTimeout(() => ((offerT = 0), (offerErr = "This app didn't start the setup."), provWin?.close(), (provWin = null), render()), 10000);
       return render();
     }
     if (k === "hide") try { localStorage.setItem(KEY("nooffer"), "1"); } catch {}
     collapse();
   }
 
-  // again: "fly" or "claude" to sign in there again (maybe another account) instead of reusing the saved one.
-  async function enable(t, again) {
+  function openProv() {
+    provWin = window.open("", "_blank");
+    if (provWin) provWin.opener = null;
+  }
+  // again: "fly" or "claude" to sign in there again (maybe another account) instead of reusing the saved one;
+  // "ak" for the app's setup provider, the default when the app declares one ("" = our own Fly and Claude).
+  async function enable(t, again = setupName ? "ak" : "") {
     clearTimeout(offerT);
     (offerT = 0), (offerErr = "");
     mcpToken = t;
     agent = null;
     try {
       ({ flow } = await svc("/api/enable", { mcpToken, ...(again && { [again]: true }) }));
+      if (provWin && flow?.step === "ak") provWin.location.replace(flow.akUrl);
+      else provWin?.close();
+      provWin = null;
       setDeadline();
       pollT = setTimeout(refresh, 3000);
     } catch (e) {
       // busy: an earlier step still holds the lock (a reload can leave it for up to 2 min), so keep retrying.
       if (/^busy/.test(e.message)) (flow = { step: "wait", detail: "Finishing the previous step" }), (pollT = setTimeout(() => enable(t, again), 5000));
-      else flow = { step: "error", error: e.message };
+      else (flow = { step: "error", error: e.message }), provWin?.close(), (provWin = null);
     }
     expand();
   }
