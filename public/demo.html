@@ -14,35 +14,39 @@ p{color:#55555e;margin:0 0 24px}
 iframe{display:block;width:100%;height:640px;border:1px solid #e7e5e1;border-radius:14px}
 .page{padding:48px 40px}
 .page h1{font-size:34px}
-.role{font-size:18px;color:#17171c;transition:background .6s}
-.role.new{background:#fff3b0}
+.cv{transition:background .6s}
+.cv.new{background:#fff3b0}
+.cv h2{font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:#55555e;margin:28px 0 8px}
+.cv ul{margin:0;padding-left:20px;color:#17171c}
+.empty{color:#8a8a93}
 </style>
 </head>
 <body>
 <script>
 // /demo frames itself; /demo?frame is the made-up page with the bar on a scripted run.
 if (location.search !== "?frame") {
-  document.body.innerHTML = '<main><h1>The real bar on a scripted run</h1><p>Say what changed, and the page updates. A made-up example: no sign-in, nothing is saved.</p><iframe src="/demo?frame" title="Demo: the anymcp bar editing an example page" loading="lazy"></iframe></main>';
+  document.body.innerHTML = '<main><h1>The real bar on a scripted run</h1><p>Attach a CV, and the page fills in. A made-up example: no sign-in, nothing is saved.</p><iframe src="/demo?frame" title="Demo: the anymcp bar editing an example page" loading="lazy"></iframe></main>';
   const w = Object.assign(document.createElement("script"), { src: "https://ak-anymcp-chat-b5dxn.sprites.app/widget.js", defer: true });
   Object.assign(w.dataset, { site: "anymcp-chat", accent: "rainbow", summon: "signed-out" });
   document.body.append(w);
 } else {
-  document.body.innerHTML = '<div class="page"><h1>Maya Okafor</h1><p class="role" id="role">Senior engineer, Payments at Northwind, since 2023</p><p>Maya is made up.</p></div>';
+  document.body.innerHTML = '<div class="page"><h1>Maya Okafor</h1><p class="empty" id="empty">Nothing here yet.</p><div class="cv" id="cv" hidden><p>Lead engineer, Payments at Northwind. Lisbon, Portugal</p><p>I build payment systems people never have to think about. At Northwind I lead the team behind checkout and payouts in 30 countries.</p><h2>Experience</h2><ul><li>Lead engineer, Payments, Northwind, 2023 to now</li><li>Senior engineer, Checkout, Tidewater, 2019 to 2023</li><li>Engineer, Billing, Harbor Labs, 2016 to 2019</li></ul><h2>Skills</h2><p>TypeScript, Go, Postgres, Stripe, team leadership</p></div><p class="empty">Maya is made up.</p></div>';
   addEventListener("anymcp:changed", (e) => {
-    const r = document.getElementById("role");
-    r.textContent = e.detail.role;
-    r.classList.toggle("new", e.detail.tool === "save_page");
-    setTimeout(() => r.classList.remove("new"), 1500);
+    const cv = document.getElementById("cv");
+    cv.hidden = !e.detail.filled;
+    document.getElementById("empty").hidden = e.detail.filled;
+    cv.classList.toggle("new", e.detail.filled);
+    setTimeout(() => cv.classList.remove("new"), 1500);
   });
   const bar = Object.assign(document.createElement("script"), { src: "/bar.js" });
   Object.assign(bar.dataset, { demo: "", tenant: "demo", accent: "rainbow" });
   bar.onload = () => {
     anymcp.demo([
-      { change: { role: "Senior engineer, Payments at Northwind, since 2023" } }, // each loop starts from the old page
-      { user: "I now lead the payments team at Northwind, since March" },
+      { change: { filled: false } }, // each loop starts from the empty page
+      { user: "Here's my CV. Can you fill in my page from it?", file: "maya-okafor-cv.pdf" },
       { tools: ["get_page", "save_page"], ms: 2500 },
-      { change: { tool: "save_page", role: "Lead, Payments at Northwind, since March 2026" } },
-      { assistant: "Done: **Lead, Payments** at Northwind, from March 2026, is on your page." },
+      { change: { tool: "save_page", filled: true } },
+      { assistant: "Done. Your page now has your role, a summary, your experience and your skills, all from your CV." },
     ], { loop: true });
   };
   document.body.append(bar);
