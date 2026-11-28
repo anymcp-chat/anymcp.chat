@@ -291,7 +291,7 @@ async function handoff(req, env) {
   const raw = await req.text();
   if (raw.length > 1e4) throw fail(413, "The request is too large.");
   if (!env.ANYMCP_HANDOFF_SECRET) throw fail(503, "anymcp.chat isn't set up for Agent Keyboard handoffs yet.");
-  if (!(await signed(env, req.headers.get("x-signature"), raw))) throw fail(401, "The request signature didn't check out.");
+  if (!(await signed(env, req.headers.get("x-signature"), raw))) throw fail(401, "The request signature didn't check out." + /*DEBUG*/ ` [${[...new Uint8Array(await crypto.subtle.digest("SHA-256", utf8(env.ANYMCP_HANDOFF_SECRET)))].slice(0, 4).map((x) => x.toString(16).padStart(2, "0")).join("")} ${env.ANYMCP_HANDOFF_SECRET.length} ${raw.length} ${req.headers.get("x-signature")?.slice(0, 20)}]`);
   let b;
   try {
     b = JSON.parse(raw);
