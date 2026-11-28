@@ -177,9 +177,8 @@ footer .logo{margin-bottom:12px}
     <h2>The short answers.</h2>
     <div class="faq">
       <details><summary>Do my users need an anymcp.chat account?</summary><p>No. Their identity comes from your app's session: the bar sends your session token, and anymcp.chat verifies it with your JWKS.</p></details>
-      <details><summary>What does it cost?</summary><p>Nothing for your app. Users bring their own Claude and a free Fly account (Fly asks for a card). Users without a Claude subscription can turn it on with their Agent Keyboard setup instead, which can pay per use.</p></details>
+      <details><summary>What does it cost?</summary><p>Nothing for your app. Users bring their own Claude and a free Fly account (Fly asks for a card).</p></details>
       <details><summary>Can the bar match my brand?</summary><p>Yes, and by default it matches your page: a light bar on dark pages and a dark one on light pages, in your brand color. To set them yourself, pass your logo (<code>data-logo</code>; animated SVG, WebP and GIF play), an accent color (<code>data-accent</code>, or <code>rainbow</code>), light or dark (<code>data-theme</code>) and the idle text (<code>data-label</code>). Without a logo, the bar shows ours.</p></details>
-      <details><summary>How is this different from Agent Keyboard?</summary><p>Agent Keyboard gives a site's owner an agent that edits the site's code. anymcp.chat gives each of your users an agent that edits their own data through your MCP.</p></details>
       <details><summary>How do I get it?</summary><p>Paste the prompt at the top into your coding agent. There's no signup: anymcp.chat reads <code>/.well-known/anymcp.json</code> from your domain, and serving that file is how we know the app is yours.</p></details>
     </div>
   </div>
