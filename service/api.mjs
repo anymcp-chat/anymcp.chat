@@ -118,12 +118,37 @@ const flowView = (f) =>
     ...(f.step === "ak" && { akUrl: f.akUrl }),
     ...(f.step === "confirm" && { label: f.label, needsFly: !f.offer?.assertion && !f.update }),
     ...(f.source === "ak" && { ak: true, provider: f.provider }), // through the app's setup provider (its handoff)
-    ...(f.update && { update: true }), // the provider's setup for an agent that's already on: only its Claude changes
-    ...(f.step === "error" && { canRetry: !!f.mcpToken || !!f.update, savedFly: !!f.assertion && f.source !== "ak" }),
+    ...(f.update && { update: true }),
+    ...(f.reconnect && { reconnect: true }), // signing in to Fly again for an agent that's on // the provider's setup for an agent that's already on: only its Claude changes
+    ...(f.step === "error" && { canRetry: !!f.mcpToken || !!f.update || !!f.reconnect, savedFly: !!f.assertion && f.source !== "ak" && !f.reconnect }),
     ...(f.step === "install" && { reused: !!f.reused }),
   };
+// An agent set up through Agent Keyboard pulls its Fly sign-in from there (x.fly: { url, key }), so reconnecting Fly on
+// Agent Keyboard reaches it. Fly rejecting a sign-in (invalid_grant, 401; not 429 or 5xx) means it's dead.
+const dead = (e) => e.code === "invalid_grant" || e.status === 401;
+const pulled = new Map(); // fly.key -> its current assertion, per isolate
+async function pull(fly, data = {}) {
+  const r = await fetch(fly.url, { method: "POST", headers: { authorization: `Bearer ${fly.key}`, "content-type": "application/json" }, body: JSON.stringify(data), signal: AbortSignal.timeout(10e3) });
+  const d = await r.json().catch(() => ({}));
+  if (r.status === 409) throw Object.assign(new Error("Your Fly sign-in on Agent Keyboard expired. Reconnect Fly there, then try again."), { code: 409, reconnect: httpsUrl(d.reconnect) ? d.reconnect : null });
+  if (!r.ok || typeof d.identity_assertion !== "string") throw new Error(`Agent Keyboard didn't give the Fly sign-in (${r.status}${d.error ? ` ${d.error}` : ""}).`);
+  pulled.set(fly.key, d.identity_assertion);
+  return d.identity_assertion;
+}
+async function creds(x) {
+  if (!x.fly) return mint(x.assertion);
+  const a = pulled.get(x.fly.key) ?? (await pull(x.fly));
+  try {
+    return await mint(a);
+  } catch (e) {
+    if (!dead(e)) throw e;
+    const b = await pull(x.fly, { dead: a }); // Agent Keyboard re-checks it, or hands over a newer one
+    if (b === a) throw e;
+    return mint(b);
+  }
+}
 async function api(flow) {
-  if (!flow.creds || now() - flow.credsAt > 3600e3) Object.assign(flow, { creds: await mint(flow.assertion), credsAt: now() });
+  if (!flow.creds || now() - flow.credsAt > 3600e3) Object.assign(flow, { creds: await creds(flow), credsAt: now() });
   return sprites(flow.creds);
 }
 
@@ -145,6 +170,7 @@ async function advance(env, flow, t) {
       const creds = await pollClaim(flow.claimToken);
       if (!creds) return;
       Object.assign(flow, { assertion: creds.identity_assertion, creds, credsAt: now(), claimToken: null });
+      if (flow.reconnect) return "done"; // only the sign-in was dead: the agent keeps its Sprite
       return to(flow, "sprite", "creating your Sprite");
     }
     case "sprite": {
@@ -263,7 +289,7 @@ function install(env, vars) {
 }
 
 async function act(env, k, agent, action) {
-  const s = sprites(await mint(agent.assertion));
+  const s = sprites(await creds(agent));
   if (action === "restart") await s.exec(agent.sprite, `sprite-env services restart anymcp && ${health}`, { timeoutMs: 90e3 });
   else if (action === "update") await s.exec(agent.sprite, `${download(env)} && sprite-env services restart anymcp && ${health}`, { timeoutMs: 90e3 });
   else if (action === "delete") {
@@ -277,9 +303,10 @@ async function act(env, k, agent, action) {
 
 async function status(agent) {
   try {
-    return (await sprites(await mint(agent.assertion)).get(agent.sprite)).status ?? "unknown";
+    return { status: (await sprites(await creds(agent)).get(agent.sprite)).status ?? "unknown" };
   } catch (e) {
-    return e.status === 404 ? "missing" : e.status === 401 || e.status === 400 ? "reconnect Fly" : "unknown";
+    if (e.reconnect !== undefined) return { status: "reconnect Fly", reconnect: e.reconnect }; // on Agent Keyboard
+    return { status: e.status === 404 ? "missing" : e.status === 401 || e.status === 400 ? "reconnect Fly" : "unknown" };
   }
 }
 
@@ -307,6 +334,7 @@ async function handoff(req, env) {
   if (!claude) throw fail(400, "The handoff is missing the Claude details.");
   if (b.identity_assertion != null && (typeof b.identity_assertion !== "string" || !b.identity_assertion)) throw fail(400, "The Fly sign-in isn't valid.");
   if (!/^[A-Za-z0-9_-]{16,128}$/.test(b.code ?? "")) throw fail(400, "The link's code is missing.");
+  if (b.fly != null && !(httpsUrl(b.fly.url) && typeof b.fly.key === "string" && /^[\w.~+/=-]{16,256}$/.test(b.fly.key))) throw fail(400, "The Fly sign-in link isn't valid.");
   await init(env.DB);
   const row = await env.DB.prepare("DELETE FROM flows WHERE key = ? RETURNING data").bind(`code:${b.code}`).first(); // works once
   if (!row?.data) throw fail(410, "This link has expired or was already used. Start again from the app.");
@@ -325,7 +353,10 @@ async function handoff(req, env) {
     // Without one, the user signs in to Fly here; a connection_id lives in the provider's Fly account, so it needs its sign-in.
     if (!assertion && claude.connection) throw fail(400, "A connection_id needs the Fly sign-in it belongs to (identity_assertion).");
     if (assertion) await mint(assertion).catch(() => Promise.reject(fail(400, "Fly didn't accept the Fly sign-in.")));
-    const offer = { assertion, ...claude };
+    // Where to pull the Fly sign-in from later: only the provider's own site (its setup.url's origin).
+    if (b.fly && new URL(b.fly.url).origin !== new URL(t.setup?.url ?? "https://invalid").origin) throw fail(400, "The Fly sign-in link must be on the setup provider's site.");
+    const fly = b.fly ? { url: b.fly.url, key: b.fly.key } : b.identity_assertion ? null : agent?.fly;
+    const offer = { assertion, fly, ...claude };
     Object.assign(flow, { code: null, offer, label: offerLabel(offer, flow.provider), codeExpires: now() + 600e3 });
     await put(env, "flows", k, to(flow, "confirm", "waiting for your OK in the app"));
     return send(200, { sprite: flow.sprite, app: t.name });
@@ -340,16 +371,16 @@ async function handoff(req, env) {
 async function accept(env, k, flow, agent, t) {
   const o = flow.offer;
   if (agent) {
-    const s = sprites(await mint(o.assertion));
+    const s = sprites(await creds(o));
     await s.get(agent.sprite).catch((e) => Promise.reject(e.status === 404 ? new Error("That setup uses a different Fly account than your agent. Turn the agent off, then turn it on again.") : e));
-    Object.assign(agent, { assertion: o.assertion, connection: o.connection, claude: o.claude });
+    Object.assign(agent, { assertion: o.assertion, fly: o.fly, connection: o.connection, claude: o.claude });
     const vars = Object.entries({ MODEL: t.model ?? "", ...claudeEnv(agent) }).map(([n, v]) => `${n}=${shq(v)}`).join("\n") + "\n";
     await s.exec(agent.sprite, `umask 077 && cd ~ && grep -vE '^(ANTHROPIC_BASE_URL|CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_MODEL|MODEL)=' anymcp.env > anymcp.env.new; ` +
       `printf %s ${shq(b64(vars))} | base64 -d >> anymcp.env.new && mv anymcp.env.new anymcp.env && sprite-env services restart anymcp && ${health}`, { timeoutMs: 90e3 });
     await put(env, "agents", k, agent);
     return null;
   }
-  Object.assign(flow, { assertion: o.assertion, connection: o.connection, claude: o.claude, creds: null, offer: null });
+  Object.assign(flow, { assertion: o.assertion, fly: o.fly, connection: o.connection, claude: o.claude, creds: null, offer: null });
   if (!o.assertion) return to(Object.assign(flow, { sprite: spriteName(flow.tenant) }), "starting", "getting a Fly code"); // our own Fly step, then install
   const s = await api(flow);
   const sprite = await s.create(flow.sprite).catch((e) => (e.status === 409 ? s.get(flow.sprite) : Promise.reject(e)));
@@ -396,9 +427,20 @@ async function handle(req, env, cors, waitUntil) {
         await unlock(env, k);
       }
     if (agent) {
+      // Signing in to Fly again after Fly stopped accepting the agent's own sign-in (POST /api/enable { fly: true }).
+      if (flow?.reconnect && flow.step !== "error" && (await lock(env, k)))
+        try {
+          const done = await advance(env, flow, t)
+            .then(async (d) => d && (await sprites(flow.creds).get(agent.sprite).catch((e) => Promise.reject(e.status === 404 ? new Error("That Fly account doesn't have your agent. Sign in with the account you turned it on with.") : e)), true))
+            .catch((e) => void to(flow, "error", "", e.message));
+          if (done) await put(env, "agents", k, Object.assign(agent, { assertion: flow.assertion })), (flow = null);
+          await put(env, "flows", k, flow);
+        } finally {
+          await unlock(env, k);
+        }
       // Each page load quietly brings the agent up to date.
-      waitUntil((async () => sprites(await mint(agent.assertion)).exec(agent.sprite, autoUpdate(env), { timeoutMs: 60e3 }))().catch((e) => console.error("auto-update:", e.message)));
-      return send(200, { agent: { url: agent.url, status: await status(agent), ...(agent.source === "ak" && { ak: true }) }, flow: flowView(flow), setup: t.setup?.name }, cors);
+      waitUntil((async () => sprites(await creds(agent)).exec(agent.sprite, autoUpdate(env), { timeoutMs: 60e3 }))().catch((e) => console.error("auto-update:", e.message)));
+      return send(200, { agent: { url: agent.url, ...(await status(agent)), ...(agent.source === "ak" && { ak: true }) }, flow: flowView(flow), setup: t.setup?.name }, cors);
     }
     if (waiting(flow)) return send(200, { agent: null, flow: flowView(flow), setup: t.setup?.name }, cors);
     // Waiting for the Claude code: just wait. A short exec keeps the Sprite (and the sign-in on it) awake, without the lock.
@@ -410,8 +452,8 @@ async function handle(req, env, cors, waitUntil) {
       try {
         const done = await advance(env, flow, t).catch((e) => void to(flow, "error", "", e.message));
         if (done === "done") {
-          const { tenant, sub, email, sprite, url, connection, claude, source, assertion } = flow;
-          await put(env, "agents", k, { tenant, sub, email, sprite, url, connection, claude, source, assertion, createdAt: new Date().toISOString() });
+          const { tenant, sub, email, sprite, url, connection, claude, source, assertion, fly } = flow;
+          await put(env, "agents", k, { tenant, sub, email, sprite, url, connection, claude, source, assertion, fly, createdAt: new Date().toISOString() });
           await put(env, "flows", k, null);
           return send(200, { agent: { url, status: "running", ...(source === "ak" && { ak: true }) }, flow: null, setup: t.setup?.name }, cors);
         }
@@ -428,16 +470,22 @@ async function handle(req, env, cors, waitUntil) {
     const { mcpToken: given, fly: newFly, claude: newClaude, ak } = await body(req);
     if (ak && !t.setup) return send(400, { error: "This app has no setup provider." }, cors);
     const update = !!ak && agent?.source === "ak"; // switch the Claude of an agent the provider set up
-    if (agent && !update) return send(409, { error: "the agent is already on" }, cors);
+    const reconnect = !!newFly && !ak && !!agent && agent.source !== "ak"; // Fly stopped accepting the agent's own sign-in
+    if (agent && !update && !reconnect) return send(409, { error: "the agent is already on" }, cors);
     const running = await get(env, "flows", k);
     const switching = ak || (newFly && running?.step === "ak") || (newClaude && running?.reused);
     if (running && running.step !== "error" && !switching) return send(200, { flow: flowView(running) }, cors);
     const mcpToken = typeof given === "string" && given ? given : running?.mcpToken; // a retry after a reload reuses it
-    if (!mcpToken && !update) return send(400, { error: "mcpToken is required" }, cors);
+    if (!mcpToken && !update && !reconnect) return send(400, { error: "mcpToken is required" }, cors);
     if (!claims.email) return send(400, { error: "the session has no email" }, cors);
     if (!(await lock(env, k))) return send(409, { error: "busy, try again in a moment" }, cors); // before the limit: the bar retries "busy"
     try {
       if (await limited(env, req.headers.get("cf-connecting-ip") ?? "unknown")) return send(429, { error: "too many setup attempts from this network in the last hour, try again later" }, cors);
+      if (reconnect) {
+        const flow = to({ tenant, sub: claims.sub, email: claims.email, sprite: agent.sprite, reconnect }, "starting", "getting a Fly code");
+        await put(env, "flows", k, flow);
+        return send(200, { flow: flowView(flow) }, cors);
+      }
       if (ak) {
         // A one-time code, tied to this app user, that the provider hands back with the user's Claude (and maybe Fly).
         const code = hex(24);
@@ -507,7 +555,7 @@ async function handle(req, env, cors, waitUntil) {
     try {
       let flow = await get(env, "flows", k);
       if (!ok) {
-        if (flow?.source === "ak" && flow.step !== "install") await put(env, "flows", k, null);
+        if ((flow?.source === "ak" || flow?.reconnect) && flow.step !== "install") await put(env, "flows", k, null);
         return send(200, { flow: null }, cors);
       }
       if (flow?.update && !agent) await put(env, "flows", k, (flow = null)); // the agent was turned off meanwhile

@@ -434,12 +434,12 @@
     const f = flow, err = f.error ? `<p>${esc(f.error)}</p>` : "";
     if (f.step === "error")
       return err + (mcpToken || f.canRetry
-        ? `<div class="ak-opts"><button type="button" class="ak-opt" data-retry="${f.ak ? "ak" : ""}">${/Fly code expired/.test(f.error) ? "Get a new code" : "Try again"}</button>${f.savedFly ? retryOpt("fly", "Use another Fly account") + retryOpt("claude", "Use another Claude account") : ""}${f.update ? retryOpt("keep", "Keep my current setup") : ""}</div>`
+        ? `<div class="ak-opts"><button type="button" class="ak-opt" data-retry="${f.ak ? "ak" : f.reconnect ? "fly" : ""}">${/Fly code expired/.test(f.error) ? "Get a new code" : "Try again"}</button>${f.savedFly ? retryOpt("fly", "Use another Fly account") + retryOpt("claude", "Use another Claude account") : ""}${f.update ? retryOpt("keep", "Keep my current setup") : f.reconnect ? retryOpt("keep", "Cancel") : ""}</div>`
         : "<p>Start again from the app's settings.</p>");
     if (f.step === "install" && f.reused)
       return `<p>Installing your agent with your saved Claude sign-in\u2026</p><div class="ak-opts">${retryOpt("claude", "Use another Claude account")}</div>`;
     if (f.step === "fly")
-      return `<p><strong>${f.ak ? "Last step." : "Step 1 of 2."}</strong> Your agent runs on its own computer in your Fly.io account. It might cost a little, but Fly's free plan should cover it. You can turn it off any time. Sign in there (or create an account) and paste this code. The button copies it for you.</p><pre><code>${esc(f.userCode)}</code></pre><p class="ak-expires">${expires()}</p>${linkOpt("Copy code and open Fly.io", f.verifyUrl, f.userCode)}${setupName && !f.ak ? `<p>Already use ${esc(setupName)}? Skip the sign-ins.</p><div class="ak-opts">${retryOpt("ak", `Use my ${esc(setupName)} setup`)}</div>` : ""}`;
+      return `<p>${f.reconnect ? "<strong>Sign in to Fly.io again.</strong> Fly stopped accepting your agent's sign-in. Sign in with the account you turned it on with and paste this code. The button copies it for you." : `<strong>${f.ak ? "Last step." : "Step 1 of 2."}</strong> Your agent runs on its own computer in your Fly.io account. It might cost a little, but Fly's free plan should cover it. You can turn it off any time. Sign in there (or create an account) and paste this code. The button copies it for you.`}</p><pre><code>${esc(f.userCode)}</code></pre><p class="ak-expires">${expires()}</p>${linkOpt("Copy code and open Fly.io", f.verifyUrl, f.userCode)}${setupName && !f.ak && !f.reconnect ? `<p>Already use ${esc(setupName)}? Skip the sign-ins.</p><div class="ak-opts">${retryOpt("ak", `Use my ${esc(setupName)} setup`)}</div>` : ""}`;
     if (f.step === "ak")
       return `<p>Turn it on at ${esc(f.provider)}: sign in there if you need to, check what's shared and tap Turn on. Then come back here.</p>${linkOpt(`Open ${f.provider}`, f.akUrl)}<div class="ak-opts">${f.update ? retryOpt("keep", "Keep my current setup") : retryOpt("fly", "Use my own Fly and Claude instead")}</div>`;
     if (f.step === "confirm")
@@ -457,7 +457,7 @@
   let listKey = "", liveBox = null, liveDone = null, liveText = null, liveLine = null, queuedBox = l("div");
   function renderList() {
     const setup = !!flow || (!agent && offering()); // flow with an agent: switching its Claude to the provider's
-    const key = setup ? "s" + JSON.stringify({ ...flow, expiresIn: 0, offerErr, offerT: !!offerT }) : `${start}|${history.length}|${connErr}|${loaded}|${busy}`;
+    const key = setup ? "s" + JSON.stringify({ ...flow, expiresIn: 0, offerErr, offerT: !!offerT }) : `${start}|${history.length}|${connErr}|${loaded}|${busy}|${agent?.status}`;
     if (key === listKey) return;
     listKey = key;
     clear(list);
@@ -495,7 +495,14 @@
     // The provider's Claude stopped working (signed out, out of credit, gateway down): offer its setup again.
     if (agent?.ak && setupName && !busy && /API Error: (40[123]|5\d\d)|Invalid API key|\/login|credit/i.test(history[history.length - 1]?.error ?? ""))
       list.append(row("asst", "\u25cf", l("div", "", (d) => (d.innerHTML = `<p>Your Claude from ${esc(setupName)} isn't working.</p><div class="ak-opts">${retryOpt("ak", `Use my ${esc(setupName)} setup again`)}</div>`))));
-    if (!history.length && !connErr && !busy) list.append(emptyMark());
+    // Fly stopped accepting the agent's sign-in: reconnect it on Agent Keyboard, hand off again, or sign in here again.
+    if (agent?.status === "reconnect Fly")
+      list.append(row("asst", "\u25cf", l("div", "", (d) => (d.innerHTML = agent.reconnect !== undefined
+        ? `<p>Your Fly sign-in on Agent Keyboard expired. Reconnect Fly there, then come back.</p>${linkOpt("Reconnect Fly", agent.reconnect)}`
+        : agent.ak && setupName
+          ? `<p>Fly stopped accepting your agent's sign-in.</p><div class="ak-opts">${retryOpt("ak", `Use my ${esc(setupName)} setup again`)}</div>`
+          : `<p>Fly stopped accepting your agent's sign-in.</p><div class="ak-opts">${retryOpt("fly", "Sign in to Fly again")}</div>`))));
+    else if (!history.length && !connErr && !busy) list.append(emptyMark());
   }
   function renderLive() {
     const working = job.phase === "sending" || job.phase === "streaming";
