@@ -432,12 +432,14 @@
     const f = flow, err = f.error ? `<p>${esc(f.error)}</p>` : "";
     if (f.step === "error")
       return err + (mcpToken || f.canRetry
-        ? `<div class="ak-opts"><button type="button" class="ak-opt" data-retry>${/Fly code expired/.test(f.error) ? "Get a new code" : "Try again"}</button>${f.savedFly ? retryOpt("fly", "Use another Fly account") + retryOpt("claude", "Use another Claude account") : ""}</div>`
+        ? `<div class="ak-opts"><button type="button" class="ak-opt" data-retry="${f.ak ? "ak" : ""}">${/Fly code expired/.test(f.error) ? "Get a new code" : "Try again"}</button>${f.savedFly ? retryOpt("fly", "Use another Fly account") + retryOpt("claude", "Use another Claude account") : ""}</div>`
         : "<p>Start again from the app's settings.</p>");
     if (f.step === "install" && f.reused)
       return `<p>Installing your agent with your saved Claude sign-in\u2026</p><div class="ak-opts">${retryOpt("claude", "Use another Claude account")}</div>`;
     if (f.step === "fly")
-      return `<p><strong>Step 1 of 2.</strong> Your agent runs on its own computer at Fly.io. Sign in there (or create an account) and paste this code. The button copies it for you.</p><pre><code>${esc(f.userCode)}</code></pre><p class="ak-expires">${expires()}</p>${linkOpt("Copy code and open Fly.io", f.verifyUrl, f.userCode)}`;
+      return `<p><strong>Step 1 of 2.</strong> Your agent runs on its own computer at Fly.io. Sign in there (or create an account) and paste this code. The button copies it for you.</p><pre><code>${esc(f.userCode)}</code></pre><p class="ak-expires">${expires()}</p>${linkOpt("Copy code and open Fly.io", f.verifyUrl, f.userCode)}<p>Already use Agent Keyboard? Skip both sign-ins.</p><div class="ak-opts">${retryOpt("ak", "Use my Agent Keyboard setup")}</div>`;
+    if (f.step === "ak")
+      return `<p>Turn it on at Agent Keyboard: sign in there if you need to, check what's shared (your Fly account and your Claude) and tap Turn on. Then come back here.</p>${linkOpt("Open Agent Keyboard", f.akUrl)}<div class="ak-opts">${retryOpt("fly", "Sign in to Fly and Claude instead")}</div>`;
     if (f.step === "claude" && f.loginUrl)
       return `${err}<p><strong>Step 2 of 2.</strong> Sign in to Claude, then paste the code it shows you into the box at the bottom of this panel \u2193</p>${linkOpt("Sign in to Claude", f.loginUrl)}<div class="ak-opts"><button type="button" class="ak-opt" data-renew>Get a new link</button></div>`;
     return `${err}<p>${esc(f.detail || "Setting up your agent")}\u2026</p>`;
@@ -529,6 +531,12 @@
     if (!b || b.disabled) return;
     if (b.dataset.copy) navigator.clipboard?.writeText(b.dataset.copy).catch(() => {});
     if (b.dataset.href) return void window.open(b.dataset.href, "_blank", "noopener");
+    if (b.dataset.retry === "ak") {
+      // Open the tab in the tap (a later one gets blocked), then send it to Agent Keyboard once the code is in.
+      const w = window.open("", "_blank");
+      if (w) w.opener = null;
+      return void enable(mcpToken, "ak").then(() => (w && flow?.step === "ak" ? w.location.replace(flow.akUrl) : w?.close()));
+    }
     if (b.hasAttribute("data-retry")) return void enable(mcpToken, b.dataset.retry);
     if (b.hasAttribute("data-renew")) return void submitCode({ renew: true });
     if (b.dataset.offer) return void offerAct(b.dataset.offer);

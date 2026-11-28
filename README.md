@@ -28,10 +28,11 @@ All routes except `/health` need `Authorization: Bearer <the user's SaaS session
 Tools in `CONFIRM_TOOLS` are blocked unless the user's message starts with "Yes" (the agent asks with an `options` block first).
 
 ## Service API (`/api/*?tenant=<id>`, `Authorization: Bearer <the user's SaaS session JWT>`)
-- `GET /api/agent` → `{agent: {url, status} | null, flow}`. `flow.step` is one of starting, fly (`userCode`, `verifyUrl`, `expiresIn` seconds), sprite, claude (`loginUrl`), connector, install, or error. Each call during setup advances it by one step, so the bar polls it every 3 s.
-- `POST /api/enable {mcpToken}` starts the flow. `mcpToken` is the user's token for the SaaS's MCP.
+- `GET /api/agent` → `{agent: {url, status} | null, flow}`. `flow.step` is one of starting, fly (`userCode`, `verifyUrl`, `expiresIn` seconds), ak (`akUrl`), sprite, claude (`loginUrl`), connector, install, or error. Each call during setup advances it by one step, so the bar polls it every 3 s.
+- `POST /api/enable {mcpToken}` starts the flow. `mcpToken` is the user's token for the SaaS's MCP. With `ak: true` it waits for Agent Keyboard instead: `akUrl` opens agentkeyboard.com with a one-time code (10 min) tied to this user.
 - `POST /api/claude {code}` passes in the code from Claude's sign-in page.
-- `POST /api/agent {action: restart | update | delete}`. Delete removes the Sprite and the Claude connector; the SaaS revokes its own MCP token.
+- `POST /api/agent {action: restart | update | delete}`. Delete removes the Sprite and the Claude connector (not Agent Keyboard's); the SaaS revokes its own MCP token.
+- `POST /api/handoff` (no tenant, no JWT): Agent Keyboard's server, signed `X-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "<t>.<body>">` with `ANYMCP_HANDOFF_SECRET`, at most 300 s old. `{code, identity_assertion, connection_id | claude: {base_url, token, model}}` installs the agent on `ak-anymcp-<app>-<id>`; `{sprite, identity_assertion, connection_id | claude}` swaps its Claude and restarts. → `{sprite, app}` or `{error}`.
 
 ## Embedding the bar
 ```html
