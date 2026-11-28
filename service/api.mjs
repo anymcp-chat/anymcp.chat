@@ -354,9 +354,15 @@ async function handle(req, env, cors, waitUntil) {
   if (req.method === "POST" && path === "/api/claude") {
     const { code } = await body(req);
     if (typeof code !== "string" || !code.trim()) return send(400, { error: "code is required" }, cors);
-    const flow = await get(env, "flows", k);
-    if (flow?.step !== "claude" || !flow.loginUrl) return send(409, { error: "no Claude sign-in is waiting" }, cors);
-    if (!(await lock(env, k))) return send(409, { error: "busy, try again in a moment" }, cors);
+    // The bar's 3 s poll holds the lock for a few seconds while it checks the Sprite: wait for it rather than answer "busy".
+    let got = false;
+    for (let i = 0; i < 40 && !(got = await lock(env, k)); i++) await new Promise((r) => setTimeout(r, 500));
+    if (!got) return send(409, { error: "busy, try again in a moment" }, cors);
+    const flow = await get(env, "flows", k); // read after the lock: the poll may have just changed it
+    if (flow?.step !== "claude" || !flow.loginUrl) {
+      await unlock(env, k);
+      return send(409, { error: "no Claude sign-in is waiting" }, cors);
+    }
     try {
       await claudeLoginSubmit(await api(flow), flow.sprite, code, flow.creds);
       to(flow, "connector", "signing in to Claude");
