@@ -432,14 +432,18 @@
     const f = flow, err = f.error ? `<p>${esc(f.error)}</p>` : "";
     if (f.step === "error")
       return err + (mcpToken || f.canRetry
-        ? `<div class="ak-opts"><button type="button" class="ak-opt" data-retry="${f.ak ? "ak" : ""}">${/Fly code expired/.test(f.error) ? "Get a new code" : "Try again"}</button>${f.savedFly ? retryOpt("fly", "Use another Fly account") + retryOpt("claude", "Use another Claude account") : ""}</div>`
+        ? `<div class="ak-opts"><button type="button" class="ak-opt" data-retry="${f.ak ? "ak" : ""}">${/Fly code expired/.test(f.error) ? "Get a new code" : "Try again"}</button>${f.savedFly ? retryOpt("fly", "Use another Fly account") + retryOpt("claude", "Use another Claude account") : ""}${f.update ? retryOpt("keep", "Keep my current setup") : ""}</div>`
         : "<p>Start again from the app's settings.</p>");
     if (f.step === "install" && f.reused)
       return `<p>Installing your agent with your saved Claude sign-in\u2026</p><div class="ak-opts">${retryOpt("claude", "Use another Claude account")}</div>`;
     if (f.step === "fly")
       return `<p><strong>Step 1 of 2.</strong> Your agent runs on its own computer at Fly.io. Sign in there (or create an account) and paste this code. The button copies it for you.</p><pre><code>${esc(f.userCode)}</code></pre><p class="ak-expires">${expires()}</p>${linkOpt("Copy code and open Fly.io", f.verifyUrl, f.userCode)}<p>Already use Agent Keyboard? Skip both sign-ins.</p><div class="ak-opts">${retryOpt("ak", "Use my Agent Keyboard setup")}</div>`;
     if (f.step === "ak")
-      return `<p>Turn it on at Agent Keyboard: sign in there if you need to, check what's shared (your Fly account and your Claude) and tap Turn on. Then come back here.</p>${linkOpt("Open Agent Keyboard", f.akUrl)}<div class="ak-opts">${retryOpt("fly", "Sign in to Fly and Claude instead")}</div>`;
+      return `<p>Turn it on at Agent Keyboard: sign in there if you need to, check what's shared (your Fly account and your Claude) and tap Turn on. Then come back here.</p>${linkOpt("Open Agent Keyboard", f.akUrl)}<div class="ak-opts">${f.update ? retryOpt("keep", "Keep my current setup") : retryOpt("fly", "Sign in to Fly and Claude instead")}</div>`;
+    if (f.step === "confirm")
+      return f.update
+        ? `<p>Switch your agent's Claude to <strong>${esc(f.label)}</strong>?</p><div class="ak-opts">${retryOpt("yes", "Switch")}${retryOpt("keep", "Keep my current setup")}</div>`
+        : `<p>Turn on your agent with <strong>${esc(f.label)}</strong>? It runs in your Fly account and uses that Claude.</p><div class="ak-opts">${retryOpt("yes", "Turn it on")}${retryOpt("keep", "Cancel")}</div>`;
     if (f.step === "claude" && f.loginUrl)
       return `${err}<p><strong>Step 2 of 2.</strong> Sign in to Claude, then paste the code it shows you into the box at the bottom of this panel \u2193</p>${linkOpt("Sign in to Claude", f.loginUrl)}<div class="ak-opts"><button type="button" class="ak-opt" data-renew>Get a new link</button></div>`;
     return `${err}<p>${esc(f.detail || "Setting up your agent")}\u2026</p>`;
@@ -450,7 +454,7 @@
   // The list: history, then the live turn, then queued messages.
   let listKey = "", liveBox = null, liveDone = null, liveText = null, liveLine = null, queuedBox = l("div");
   function renderList() {
-    const setup = !agent && (!!flow || offering());
+    const setup = !!flow || (!agent && offering()); // flow with an agent: switching its Claude to Agent Keyboard's
     const key = setup ? "s" + JSON.stringify({ ...flow, expiresIn: 0, offerErr, offerT: !!offerT }) : `${start}|${history.length}|${connErr}|${loaded}|${busy}`;
     if (key === listKey) return;
     listKey = key;
@@ -481,6 +485,9 @@
       list.append(entry(m, m.role === "assistant" ? (nxt ? nxt.text : undefined) : undefined));
     });
     if (connErr) list.append(msg("error", connErr));
+    // Agent Keyboard's Claude stopped working (signed out, out of credit, gateway down): offer its setup again.
+    if (agent?.ak && !busy && /API Error: (40[123]|5\d\d)|Invalid API key|\/login|credit/i.test(history[history.length - 1]?.error ?? ""))
+      list.append(row("asst", "\u25cf", l("div", "", (d) => (d.innerHTML = `<p>Your Claude from Agent Keyboard isn't working.</p><div class="ak-opts">${retryOpt("ak", "Use my Agent Keyboard setup again")}</div>`))));
     if (!history.length && !connErr && !busy) list.append(emptyMark());
   }
   function renderLive() {
@@ -537,6 +544,7 @@
       if (w) w.opener = null;
       return void enable(mcpToken, "ak").then(() => (w && flow?.step === "ak" ? w.location.replace(flow.akUrl) : w?.close()));
     }
+    if (b.dataset.retry === "yes" || b.dataset.retry === "keep") return void confirmAk(b.dataset.retry === "yes", b);
     if (b.hasAttribute("data-retry")) return void enable(mcpToken, b.dataset.retry);
     if (b.hasAttribute("data-renew")) return void submitCode({ renew: true });
     if (b.dataset.offer) return void offerAct(b.dataset.offer);
@@ -827,7 +835,7 @@
     (known = true), (signedIn = s), (agent = a), (flow = f);
     setDeadline();
     dispatchEvent(new CustomEvent("anymcp:status", { detail: { on: !!agent, setup: flow?.step ?? null, offered: offering() } }));
-    if (!agent && flow && flow.step !== "error") pollT = setTimeout(refresh, 3000);
+    if (flow && flow.step !== "error") pollT = setTimeout(refresh, 3000);
     if (agent && !had) (loaded = false), expanded && loadConversation();
     if (!agent && !flow && !offering()) expanded = false;
     render();
@@ -877,6 +885,17 @@
       else flow = { step: "error", error: e.message };
     }
     expand();
+  }
+
+  // Yes or no to Agent Keyboard's setup (or leave its flow, keeping the agent's current setup).
+  async function confirmAk(ok, b) {
+    markChosen(b.closest(".ak-opts"), b.textContent);
+    try {
+      ({ flow } = await svc("/api/confirm", { ok }));
+    } catch (e) {
+      flow = { ...flow, step: "error", error: e.message };
+    }
+    await refresh();
   }
 
   async function submitCode(data) {

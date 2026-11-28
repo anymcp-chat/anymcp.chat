@@ -4,8 +4,7 @@
 // (Claude's sign-in, the install) run in tmux on the user's Sprite and leave a file we check.
 // Rows are sealed with AES-256-GCM (they hold the user's Fly assertion and MCP token).
 //
-// Bindings: DB (D1). Secrets/vars: CLOUD_KEY (64 hex chars), PUBLIC_URL (https://anymcp.chat; defaults to the request's origin),
-// ANYMCP_HANDOFF_SECRET (shared with Agent Keyboard, which signs POST /api/handoff with it).
+// Bindings: DB (D1). Secrets/vars: CLOUD_KEY (64 hex chars), PUBLIC_URL (https://anymcp.chat; defaults to the request's origin).
 import { mint, pollClaim, register, sprites } from "./fly.mjs";
 import { WAIT, claudeConnection, claudeLoginStart, claudeLoginSubmit, claudeLoginUrl, claudeLoginWhy } from "./claude.mjs";
 import { verifier } from "../public/runtime/jwt.mjs";
@@ -115,7 +114,9 @@ const flowView = (f) =>
     ...(f.step === "fly" && { userCode: f.userCode, verifyUrl: f.verifyUrl, expiresIn: Math.max(0, Math.round((f.expiresAt - now()) / 1000)) }), // seconds, so client clocks don't matter
     ...(f.step === "claude" && { loginUrl: f.loginUrl }),
     ...(f.step === "ak" && { akUrl: f.akUrl }),
-    ...(f.step === "error" && { canRetry: !!f.mcpToken, savedFly: !!f.assertion && f.source !== "ak", ak: f.source === "ak" }),
+    ...(f.step === "confirm" && { label: f.label }),
+    ...(f.update && { update: true }), // Agent Keyboard's setup for an agent that's already on: only its Claude changes
+    ...(f.step === "error" && { canRetry: !!f.mcpToken || !!f.update, savedFly: !!f.assertion && f.source !== "ak", ak: f.source === "ak" }),
     ...(f.step === "install" && { reused: !!f.reused }),
   };
 async function api(flow) {
@@ -261,8 +262,7 @@ async function act(env, k, agent, action) {
   else if (action === "delete") {
     await s.remove(agent.sprite).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
     // The app's Claude connector is shared by its Sprites: it goes with the last one. Agent Keyboard's connection stays.
-    if (agent.source === "ak") await put(env, "agents", `ak:${agent.sprite}`, null);
-    else if (!(await s.list("anymcp-")).some((x) => isApps(agent.tenant, x.name) && x.name !== agent.sprite))
+    if (agent.source !== "ak" && !(await s.list("anymcp-")).some((x) => isApps(agent.tenant, x.name) && x.name !== agent.sprite))
       await s.removeConnection(agent.connection).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
     await put(env, "agents", k, null);
   } else throw Object.assign(new Error("unknown action"), { code: 400 });
@@ -276,22 +276,18 @@ async function status(agent) {
   }
 }
 
-// ---- Agent Keyboard's handoff: POST /api/handoff, server to server, signed with ANYMCP_HANDOFF_SECRET ----
-// X-Signature: t=<unix s>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">, at most 300 s old.
-const utf8 = (s) => new TextEncoder().encode(s);
-async function signed(env, header, raw) {
-  const m = /^t=(\d+),\s*v1=([0-9a-f]{64})$/i.exec(header ?? "");
-  if (!env.ANYMCP_HANDOFF_SECRET || !m || Math.abs(now() / 1000 - Number(m[1])) > 300) return false;
-  const k = await crypto.subtle.importKey("raw", utf8(env.ANYMCP_HANDOFF_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
-  return crypto.subtle.verify("HMAC", k, Uint8Array.from(m[2].match(/../g), (h) => parseInt(h, 16)), utf8(`${m[1]}.${raw}`)); // constant time
-}
+// ---- Agent Keyboard's handoff: POST /api/handoff, server to server, unsigned ----
+// The one-time code is the permission: the bar made it for one app user and gave it only to Agent Keyboard (in the
+// URL's fragment). The handoff only offers its Fly and Claude; the user says yes in the bar (POST /api/confirm).
 const fail = (code, error) => Object.assign(new Error(error), { code });
 const failed = (e) => typeof e.code === "number"; // one of ours, with a sentence AK shows the user as written
+const offerLabel = (o) =>
+  o.connection ? "Agent Keyboard, your Claude subscription"
+  : /(^|\.)agentkeyboard\.com$/.test(new URL(o.claude.base_url).hostname) ? "Agent Keyboard, pay as you go"
+  : `Agent Keyboard, Claude through ${new URL(o.claude.base_url).hostname}`;
 async function handoff(req, env) {
   const raw = await req.text();
   if (raw.length > 1e4) throw fail(413, "The request is too large.");
-  if (!env.ANYMCP_HANDOFF_SECRET) throw fail(503, "anymcp.chat isn't set up for Agent Keyboard handoffs yet.");
-  if (!(await signed(env, req.headers.get("x-signature"), raw))) throw fail(401, "The request signature didn't check out.");
   let b;
   try {
     b = JSON.parse(raw);
@@ -303,12 +299,10 @@ async function handoff(req, env) {
     typeof b.connection_id === "string" && /^[\w-]{1,128}$/.test(b.connection_id) ? { connection: b.connection_id, claude: null }
     : c && httpsUrl(c.base_url) && typeof c.token === "string" && c.token && /^[\w.-]{1,64}$/.test(c.model ?? "") ? { connection: null, claude: { base_url: c.base_url, token: c.token, model: c.model } }
     : null;
-  if (typeof b.identity_assertion !== "string" || !b.identity_assertion || !claude) throw fail(400, "The handoff is missing the Fly sign-in or the Claude details.");
-  await init(env.DB);
-  return b.sprite ? resend(env, b, claude) : start(env, b, claude);
-}
-async function start(env, b, claude) {
+  if (!claude) throw fail(400, "The handoff is missing the Claude details.");
+  if (b.identity_assertion != null && (typeof b.identity_assertion !== "string" || !b.identity_assertion)) throw fail(400, "The Fly sign-in isn't valid.");
   if (!/^[A-Za-z0-9_-]{16,128}$/.test(b.code ?? "")) throw fail(400, "The link's code is missing.");
+  await init(env.DB);
   const row = await env.DB.prepare("DELETE FROM flows WHERE key = ? RETURNING data").bind(`code:${b.code}`).first(); // works once
   if (!row?.data) throw fail(410, "This link has expired or was already used. Start again from the app.");
   const { k } = await open(env, row.data);
@@ -320,13 +314,14 @@ async function start(env, b, claude) {
     if (flow?.step !== "ak" || flow.code !== b.code || now() > flow.codeExpires) throw fail(410, "This link has expired or was already used. Start again from the app.");
     const t = await tenantOf(flow.tenant);
     if (!t) throw fail(404, "That app is no longer set up for anymcp.chat.");
-    Object.assign(flow, { assertion: b.identity_assertion, creds: null, code: null, ...claude });
-    const s = await api(flow).catch(() => Promise.reject(fail(400, "Fly didn't accept the Fly sign-in.")));
-    const sprite = await s.create(flow.sprite).catch((e) => (e.status === 409 ? s.get(flow.sprite) : Promise.reject(e)));
-    await s.setPublic(flow.sprite);
-    flow.url = sprite.url.replace(/\/$/, "");
-    await s.exec(flow.sprite, install(env, runtimeEnv(flow, t)), { timeoutMs: 30e3 }); // the bar's poll follows the rest
-    await put(env, "flows", k, to(flow, "install", "installing the agent with your Agent Keyboard setup"));
+    const agent = flow.update ? await get(env, "agents", k) : null;
+    if (flow.update && agent?.source !== "ak") throw fail(410, "This link has expired or was already used. Start again from the app.");
+    const assertion = b.identity_assertion || agent?.assertion; // a switch may leave out the Fly sign-in: the agent's stays
+    if (!assertion) throw fail(400, "The handoff is missing the Fly sign-in.");
+    await mint(assertion).catch(() => Promise.reject(fail(400, "Fly didn't accept the Fly sign-in.")));
+    const offer = { assertion, ...claude };
+    Object.assign(flow, { code: null, offer, label: offerLabel(offer), codeExpires: now() + 600e3 });
+    await put(env, "flows", k, to(flow, "confirm", "waiting for your OK in the app"));
     return send(200, { sprite: flow.sprite, app: t.name });
   } catch (e) {
     if (flow?.step === "ak") await put(env, "flows", k, to(flow, "error", "", failed(e) ? e.message : `Agent Keyboard's setup didn't go through: ${e.message}`));
@@ -335,20 +330,26 @@ async function start(env, b, claude) {
     await unlock(env, k);
   }
 }
-// After the user switches Claude on Agent Keyboard: new Claude env on the same Sprite, then a restart.
-async function resend(env, b, claude) {
-  const { k } = (/^ak-anymcp-[a-z0-9-]{1,60}$/.test(b.sprite) && (await get(env, "agents", `ak:${b.sprite}`))) || {};
-  const agent = k && (await get(env, "agents", k));
-  if (agent?.source !== "ak" || agent.sprite !== b.sprite) throw fail(404, "No agent set up from Agent Keyboard uses that Sprite.");
-  const s = sprites(await mint(b.identity_assertion).catch(() => Promise.reject(fail(400, "Fly didn't accept the Fly sign-in."))));
-  await s.get(b.sprite).catch(() => Promise.reject(fail(404, "That Sprite isn't in this Fly account.")));
-  Object.assign(agent, { assertion: b.identity_assertion, ...claude });
-  const t = await tenantOf(agent.tenant);
-  const vars = Object.entries({ MODEL: t?.model ?? "", ...claudeEnv(agent) }).map(([n, v]) => `${n}=${shq(v)}`).join("\n") + "\n";
-  await s.exec(b.sprite, `umask 077 && cd ~ && grep -vE '^(ANTHROPIC_BASE_URL|CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_MODEL|MODEL)=' anymcp.env > anymcp.env.new; ` +
-    `printf %s ${shq(b64(vars))} | base64 -d >> anymcp.env.new && mv anymcp.env.new anymcp.env && sprite-env services restart anymcp && ${health}`, { timeoutMs: 90e3 });
-  await put(env, "agents", k, agent);
-  return send(200, { sprite: b.sprite, app: t?.name ?? agent.tenant });
+// The user said yes: a new agent installs on the reserved Sprite; an agent that's on gets the new Claude env and a restart.
+async function accept(env, k, flow, agent, t) {
+  const o = flow.offer;
+  if (agent) {
+    const s = sprites(await mint(o.assertion));
+    await s.get(agent.sprite).catch((e) => Promise.reject(e.status === 404 ? new Error("That Agent Keyboard setup uses a different Fly account than your agent. Turn the agent off, then turn it on again.") : e));
+    Object.assign(agent, { assertion: o.assertion, connection: o.connection, claude: o.claude });
+    const vars = Object.entries({ MODEL: t.model ?? "", ...claudeEnv(agent) }).map(([n, v]) => `${n}=${shq(v)}`).join("\n") + "\n";
+    await s.exec(agent.sprite, `umask 077 && cd ~ && grep -vE '^(ANTHROPIC_BASE_URL|CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_MODEL|MODEL)=' anymcp.env > anymcp.env.new; ` +
+      `printf %s ${shq(b64(vars))} | base64 -d >> anymcp.env.new && mv anymcp.env.new anymcp.env && sprite-env services restart anymcp && ${health}`, { timeoutMs: 90e3 });
+    await put(env, "agents", k, agent);
+    return null;
+  }
+  Object.assign(flow, { assertion: o.assertion, connection: o.connection, claude: o.claude, creds: null, offer: null });
+  const s = await api(flow);
+  const sprite = await s.create(flow.sprite).catch((e) => (e.status === 409 ? s.get(flow.sprite) : Promise.reject(e)));
+  await s.setPublic(flow.sprite);
+  flow.url = sprite.url.replace(/\/$/, "");
+  await s.exec(flow.sprite, install(env, runtimeEnv(flow, t)), { timeoutMs: 30e3 }); // the bar's poll follows the rest
+  return to(flow, "install", "installing the agent with your Agent Keyboard setup");
 }
 
 // ---- http ----
@@ -376,23 +377,23 @@ async function handle(req, env, cors, waitUntil) {
   const path = u.pathname;
 
   if (req.method === "GET" && path === "/api/agent") {
+    let flow = await get(env, "flows", k);
+    // Waiting for Agent Keyboard's handoff, then the user's OK (POST /api/confirm): nothing to advance, but they expire.
+    const waiting = (f) => f?.step === "ak" || f?.step === "confirm";
+    if (waiting(flow) && now() > flow.codeExpires && (await lock(env, k)))
+      try {
+        flow = await get(env, "flows", k); // a handoff may have just taken it
+        if (waiting(flow) && now() > flow.codeExpires)
+          await put(env, "flows", k, to(flow, "error", "", flow.step === "ak" ? "The Agent Keyboard link expired before you turned it on there." : "Agent Keyboard's setup waited too long for your OK. Start again."));
+      } finally {
+        await unlock(env, k);
+      }
     if (agent) {
       // Each page load quietly brings the agent up to date.
       waitUntil((async () => sprites(await mint(agent.assertion)).exec(agent.sprite, autoUpdate(env), { timeoutMs: 60e3 }))().catch((e) => console.error("auto-update:", e.message)));
-      return send(200, { agent: { url: agent.url, status: await status(agent) }, flow: null }, cors);
+      return send(200, { agent: { url: agent.url, status: await status(agent), ...(agent.source === "ak" && { ak: true }) }, flow: flowView(flow) }, cors);
     }
-    let flow = await get(env, "flows", k);
-    // Waiting for Agent Keyboard's handoff (POST /api/handoff): nothing to advance here.
-    if (flow?.step === "ak") {
-      if (now() > flow.codeExpires && (await lock(env, k)))
-        try {
-          flow = await get(env, "flows", k); // a handoff may have just taken it
-          if (flow?.step === "ak") await put(env, "flows", k, to(flow, "error", "", "The Agent Keyboard link expired before you turned it on there."));
-        } finally {
-          await unlock(env, k);
-        }
-      return send(200, { agent: null, flow: flowView(flow) }, cors);
-    }
+    if (waiting(flow)) return send(200, { agent: null, flow: flowView(flow) }, cors);
     // Waiting for the Claude code: just wait. A short exec keeps the Sprite (and the sign-in on it) awake, without the lock.
     if (flow?.step === "claude" && flow.loginUrl) {
       waitUntil(api(flow).then((s) => s.exec(flow.sprite, "true", { timeoutMs: 30e3 })).catch((e) => console.error("keep awake:", e.message)));
@@ -404,7 +405,6 @@ async function handle(req, env, cors, waitUntil) {
         if (done === "done") {
           const { tenant, sub, email, sprite, url, connection, claude, source, assertion } = flow;
           await put(env, "agents", k, { tenant, sub, email, sprite, url, connection, claude, source, assertion, createdAt: new Date().toISOString() });
-          if (source === "ak") await put(env, "agents", `ak:${sprite}`, { k }); // so a resent handoff finds it
           await put(env, "flows", k, null);
           return send(200, { agent: { url, status: "running" }, flow: null }, cors);
         }
@@ -419,12 +419,13 @@ async function handle(req, env, cors, waitUntil) {
     // fly: sign in to Fly again (maybe another account). claude: sign in to Claude again instead of reusing the connector.
     // ak: use the user's Agent Keyboard setup (their Fly and Claude) instead of signing in to either.
     const { mcpToken: given, fly: newFly, claude: newClaude, ak } = await body(req);
-    if (agent) return send(409, { error: "the agent is already on" }, cors);
+    const update = !!ak && agent?.source === "ak"; // switch the Claude of an agent Agent Keyboard set up
+    if (agent && !update) return send(409, { error: "the agent is already on" }, cors);
     const running = await get(env, "flows", k);
     const switching = ak || (newFly && running?.step === "ak") || (newClaude && running?.reused);
     if (running && running.step !== "error" && !switching) return send(200, { flow: flowView(running) }, cors);
     const mcpToken = typeof given === "string" && given ? given : running?.mcpToken; // a retry after a reload reuses it
-    if (!mcpToken) return send(400, { error: "mcpToken is required" }, cors);
+    if (!mcpToken && !update) return send(400, { error: "mcpToken is required" }, cors);
     if (!claims.email) return send(400, { error: "the session has no email" }, cors);
     if (!(await lock(env, k))) return send(409, { error: "busy, try again in a moment" }, cors); // before the limit: the bar retries "busy"
     try {
@@ -432,8 +433,9 @@ async function handle(req, env, cors, waitUntil) {
       if (ak) {
         // A one-time code, tied to this app user, that Agent Keyboard hands back with the user's Fly and Claude.
         const code = hex(24);
-        const flow = to({ tenant, sub: claims.sub, email: claims.email, mcpToken, source: "ak", sprite: akName(tenant), code, codeExpires: now() + 600e3,
-          akUrl: `https://agentkeyboard.com/anymcp?code=${code}&app=${encodeURIComponent(t.name)}` }, "ak", "waiting for Agent Keyboard");
+        // In the fragment: it stays out of logs, history and Referer headers.
+        const flow = to({ tenant, sub: claims.sub, email: claims.email, mcpToken, source: "ak", sprite: update ? agent.sprite : akName(tenant), update, code, codeExpires: now() + 600e3,
+          akUrl: `https://agentkeyboard.com/anymcp#code=${code}&app=${encodeURIComponent(t.name)}` }, "ak", "waiting for Agent Keyboard");
         await put(env, "flows", `code:${code}`, { k });
         await put(env, "flows", k, flow);
         return send(200, { flow: flowView(flow) }, cors);
@@ -487,6 +489,31 @@ async function handle(req, env, cors, waitUntil) {
       await unlock(env, k);
     }
     return send(200, { flow: flowView(flow) }, cors);
+  }
+  if (req.method === "POST" && path === "/api/confirm") {
+    // ok: true takes Agent Keyboard's offer; false drops its flow (the agent, if on, keeps its setup).
+    const { ok } = await body(req);
+    let got = false;
+    for (let i = 0; i < 40 && !(got = await lock(env, k)); i++) await new Promise((r) => setTimeout(r, 500));
+    if (!got) return send(409, { error: "busy, try again in a moment" }, cors);
+    try {
+      let flow = await get(env, "flows", k);
+      if (!ok) {
+        if (flow?.source === "ak" && flow.step !== "install") await put(env, "flows", k, null);
+        return send(200, { flow: null }, cors);
+      }
+      if (flow?.update && !agent) await put(env, "flows", k, (flow = null)); // the agent was turned off meanwhile
+      if (flow?.step !== "confirm" || now() > flow.codeExpires) return send(409, { error: "Nothing from Agent Keyboard is waiting for your OK. Start again." }, cors);
+      try {
+        flow = await accept(env, k, flow, flow.update ? agent : null, t);
+      } catch (e) {
+        to(flow, "error", "", `Agent Keyboard's setup didn't go through: ${e.message}`);
+      }
+      await put(env, "flows", k, flow);
+      return send(200, { flow: flowView(flow) }, cors);
+    } finally {
+      await unlock(env, k);
+    }
   }
   if (req.method === "POST" && path === "/api/agent") {
     if (!agent) return send(404, { error: "the agent is off" }, cors);
