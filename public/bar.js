@@ -870,7 +870,10 @@
     collapse();
   }
 
+  // The host page is the provider (it defines anymcp.setup, same origin as setup.url): it takes the code in-page, no tab.
+  const inPage = (url) => typeof window.anymcp?.setup === "function" && (!url || new URL(url).origin === location.origin);
   function openProv() {
+    if (inPage()) return;
     provWin = window.open("", "_blank");
     if (provWin) provWin.opener = null;
   }
@@ -883,6 +886,19 @@
     agent = null;
     try {
       ({ flow } = await svc("/api/enable", { mcpToken, ...(again && { [again]: true }) }));
+      if (flow?.step === "ak" && inPage(flow.akUrl)) {
+        // The tap on Turn on inside the provider's own page is the consent, and the code never leaves the page:
+        // no tab and no "Turn on with …?" question. setup() resolves once the provider has made the handoff.
+        const h = new URLSearchParams(new URL(flow.akUrl).hash.slice(1)), provider = flow.provider;
+        (flow = { step: "wait", detail: `Turning on with ${provider}` }), expand();
+        try {
+          await window.anymcp.setup({ code: h.get("code"), app: h.get("app") });
+          ({ flow } = await svc("/api/confirm", { ok: true }));
+        } catch (e) {
+          await svc("/api/confirm", { ok: false }).catch(() => {}); // drop the waiting flow, so a retry starts clean
+          return void ((flow = { step: "error", error: e?.message || `${provider}'s setup didn't go through.`, ak: true }), render());
+        }
+      }
       if (provWin && flow?.step === "ak") provWin.location.replace(flow.akUrl);
       else provWin?.close();
       provWin = null;
