@@ -1159,6 +1159,7 @@
       show(qbadge, queue.length > 0);
     }
     if (v === "expanded" && lastView !== "expanded") dispatchEvent(new CustomEvent("agentbar:open", { detail: { id: ID } }));
+    else if (lastView === "expanded" && v !== "expanded") dispatchEvent(new CustomEvent("agentbar:close", { detail: { id: ID } })); // even if we hide: bars we covered show their pills again
     const target = v === "expanded" ? foot : stash;
     if (composer.parentNode !== target) {
       const had = root.activeElement && composer.contains(root.activeElement);
@@ -1343,6 +1344,7 @@
     below.set(d.id, Math.max(0, +d.height || 0));
     host.style.setProperty("--ak-below", `${[...below.values()].reduce((s, h) => (h > 0 ? s + h + 12 : s), 0)}px`);
   });
+  addEventListener("agentbar:close", (e) => uncover(e.detail?.id, 1));
   addEventListener("agentbar:dock", (e) => {
     if (!e.detail?.id || e.detail.id === ID) return;
     uncover(e.detail.id, e.detail.width);
