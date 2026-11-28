@@ -10,8 +10,8 @@
 //   anymcp.demo(scene, { loop, offscreenPause })  a scripted show in the real bar, for a landing page (no sign-in, no calls to anymcp):
 //     scene = [{ user: "text", file?: "cv.pdf" }, { tools: ["get_page", "save_page"], ms: 2500 }, { change: { tool: "save_page" } }, { assistant: "markdown" }, { pause: 1000 }]
 //     user lines type in, tools show as the working state, change fires anymcp:changed with that object as its detail. The panel docks in its window
-//     (so in a frame, beside the framed page), pauses off screen (offscreenPause: false turns that off: iOS Safari can report a
-//     sandboxed frame as off screen while it shows), skips the animation for reduced motion, and screen
+//     (so in a frame, beside the framed page), pauses off screen (not in a frame, where iOS Safari reports
+//     it off screen after a small scroll; offscreenPause: true|false overrides), skips the animation for reduced motion, and screen
 //     readers skip it. data-demo="/scene.json" plays a scene file on a loop; data-demo="" waits for anymcp.demo().
 // data-offer="Get your own AI here" (or anymcp.offer(true|false|"text")): while the user is signed in with no agent, the mini bar
 //   invites them; tapping it explains the agent with Turn on / Not now / Don't show again (per device, until anymcp.offer(true)).
@@ -1080,7 +1080,7 @@
     ta.readOnly = true;
     const wait = (ms) => new Promise((ok) => {
       if (still) return ok();
-      const step = () => n === demoRun && (ms <= 0 ? ok() : setTimeout(() => ((ms -= (seen || o.offscreenPause === false) && !document.hidden ? Math.min(100, ms) : 0), step()), Math.min(100, ms)));
+      const step = () => n === demoRun && (ms <= 0 ? ok() : setTimeout(() => ((ms -= (seen || !(o.offscreenPause ?? window === top)) && !document.hidden ? Math.min(100, ms) : 0), step()), Math.min(100, ms)));
       step();
     });
     const go = () => n === demoRun;
