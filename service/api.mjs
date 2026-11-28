@@ -83,14 +83,15 @@ async function open(env, s) {
 }
 async function get(env, table, k) {
   const row = await env.DB.prepare(`SELECT data FROM ${table} WHERE key = ?`).bind(k).first();
-  return row ? open(env, row.data) : null;
+  return row?.data ? open(env, row.data) : null; // a lock taken before the first put leaves an empty row
 }
 async function put(env, table, k, value) {
   if (!value) return env.DB.prepare(`DELETE FROM ${table} WHERE key = ?`).bind(k).run();
   return env.DB.prepare(`INSERT INTO ${table} (key, data) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET data = excluded.data`).bind(k, await seal(env, value)).run();
 }
 // One step at a time per user (two tabs polling must not both create a Sprite).
-const lock = async (env, k) => (await env.DB.prepare("UPDATE flows SET lock = ? WHERE key = ? AND lock < ?").bind(now() + 120e3, k, now()).run()).meta.changes === 1;
+const lock = async (env, k) =>
+  (await env.DB.prepare("INSERT INTO flows (key, data, lock) VALUES (?, '', ?) ON CONFLICT(key) DO UPDATE SET lock = excluded.lock WHERE flows.lock < ?").bind(k, now() + 120e3, now()).run()).meta.changes === 1;
 const unlock = (env, k) => env.DB.prepare("UPDATE flows SET lock = 0 WHERE key = ?").bind(k).run();
 async function limited(env, ip) {
   await env.DB.prepare("DELETE FROM hits WHERE at < ?").bind(now() - 3600e3).run();
