@@ -409,6 +409,8 @@
   }
   // anymcp's mark: corner frame, sparkle and a rainbow cursor (same as /favicon.svg), in currentColor
   function mark(cls) {
+    // data-logo="https://…": the host's logo instead of ours (mini bar and empty panel).
+    if (script.dataset.logo) return l("img", cls, (i) => ((i.src = script.dataset.logo), (i.alt = ""), (i.style.objectFit = "contain")));
     const t = document.createElement("template");
     t.innerHTML = `<svg class="${cls}" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="${cls}-r" x1="16" x2="25" gradientUnits="userSpaceOnUse"><stop stop-color="#ff5b7f"/><stop offset=".25" stop-color="#ffb347"/><stop offset=".5" stop-color="#3ddc97"/><stop offset=".75" stop-color="#3fa7ff"/><stop offset="1" stop-color="#a77bff"/></linearGradient></defs><path d="M4 11V4h7m10 0h7v7m0 10v7h-7m-10 0H4v-7" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M11.5 10.5Q12 15.5 16.5 16 12 16.5 11.5 21.5 11 16.5 6.5 16 11 15.5 11.5 10.5Z" fill="currentColor"/><rect x="16" y="19" width="9" height="3.4" rx="1" fill="url(#${cls}-r)"/></svg>`;
     return t.content.firstChild;
@@ -523,7 +525,7 @@
   const toBottom = () => (scroller.scrollTop = scroller.scrollHeight);
   let stick = true;
   on(scroller, "scroll", () => (stick = nearBottom()));
-  new ResizeObserver(() => stick && toBottom()).observe(scroller);
+  new ResizeObserver(() => stick && history.length && toBottom()).observe(scroller); // empty: the centred mark would jump as the composer grows
   on(list, "mousedown", (e) => e.target.closest?.(".ak-opt") && e.preventDefault());
   on(list, "click", (e) => {
     const b = e.target.closest?.(".ak-opt");
