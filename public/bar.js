@@ -1034,9 +1034,11 @@
       for (const s of scene) {
         if (!go()) return;
         if (s.user != null) {
+          const f = s.file && { file: { name: s.file }, url: "", status: "processing", chip: l("div", "ak-chip") }; // the attached file's chip, as a real attach shows it
+          if (f) (chips.append(f.chip), (chips.style.display = "flex"), paintChip(f), await wait(700), (f.status = "done"), paintChip(f), await wait(300));
           for (const ch of String(s.user)) if ((ta.value += ch), grow(), await wait(28 + Math.random() * 40), !go()) return;
           await wait(400);
-          (ta.value = ""), grow();
+          (ta.value = ""), grow(), f && (f.chip.remove(), (chips.style.display = "none"));
           history.push({ role: "user", text: s.user, files: s.file });
           busy = true;
           job = { phase: "sending", startedAt: Date.now(), line: "", text: "", parts: [], tools: [] };
