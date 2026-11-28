@@ -890,7 +890,7 @@
         // The tap on Turn on inside the provider's own page is the consent, and the code never leaves the page:
         // no tab and no "Turn on with …?" question. setup() resolves once the provider has made the handoff.
         const h = new URLSearchParams(new URL(flow.akUrl).hash.slice(1)), provider = flow.provider;
-        (flow = { step: "wait", detail: `Turning on with ${provider}` }), expand();
+        (flow = { step: "wait", detail: "Turning on" }), expand();
         try {
           await window.anymcp.setup({ code: h.get("code"), app: h.get("app") });
           ({ flow } = await svc("/api/confirm", { ok: true }));
