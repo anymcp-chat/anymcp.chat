@@ -24,6 +24,9 @@ header.top{display:flex;align-items:center;justify-content:space-between;padding
 .logo svg{width:30px;height:30px;flex:none}
 .logo b{font-weight:600}.logo span{color:#767676;font-weight:500}
 .lg-d{animation:lg-d 6s linear infinite}@keyframes lg-d{to{transform:translateX(16px)}}
+.mm-d{animation:mm-d 8s linear infinite}@keyframes mm-d{to{transform:translateX(725px)}}
+.btn svg,.mm svg{width:20px;height:20px;flex:none}
+.mm{display:inline-flex;align-items:center;gap:6px;font-weight:600;vertical-align:middle}
 .lg-c{animation:lg-c 1.1s steps(1) infinite}@keyframes lg-c{50%{opacity:0}}
 .btn{display:inline-flex;align-items:center;gap:8px;height:42px;padding:0 20px;border-radius:999px;border:1px solid var(--line);background:#fff;color:var(--fg);font:500 14px var(--sans);text-decoration:none;cursor:pointer;transition:box-shadow .2s,border-color .2s,background .2s}
 .btn:hover{border-color:#cfccc6}
@@ -68,16 +71,17 @@ code{font:.9em var(--mono);font-variant-ligatures:none;background:var(--bg2);bor
 .faq details[open] summary::after{transform:translateY(-50%) rotate(45deg)}
 .faq details p{margin:0 0 20px;color:var(--mute)}
 footer{border-top:1px solid var(--line);padding:40px 24px 56px;text-align:center;font-size:14px;color:var(--mute)}
-footer b{color:var(--fg);letter-spacing:-.02em}footer b span{color:#767676;font-weight:500}
+footer .logo{margin-bottom:12px}
 @media (max-width:640px){
   section{padding:64px 0}.hero{padding:40px 0 48px}
   .cards{grid-template-columns:1fr}
   .snippet pre{font-size:12px}
 }
-@media (prefers-reduced-motion:reduce){.grad,.lg-d,.lg-c{animation:none}html{scroll-behavior:auto}.btn{transition:none}}
+@media (prefers-reduced-motion:reduce){.grad,.lg-d,.lg-c,.mm-d{animation:none}html{scroll-behavior:auto}.btn{transition:none}}
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="mm" viewBox="0 0 32 32"><path d="M4 11V4h7m10 0h7v7m0 10v7h-7m-10 0H4v-7" fill="none" stroke="currentColor" stroke-width="2.4"/><g transform="matrix(0.02207 0 0 0.02207 6.795 20.989)"><defs><linearGradient id="mm-r" gradientUnits="userSpaceOnUse" x1="99" x2="824" spreadMethod="repeat"><stop stop-color="#ff5b7f"/><stop offset=".2" stop-color="#ffb347"/><stop offset=".4" stop-color="#3ddc97"/><stop offset=".6" stop-color="#3fa7ff"/><stop offset=".8" stop-color="#a77bff"/><stop offset="1" stop-color="#ff5b7f"/></linearGradient><path id="mm-m" d="M133 56Q61 56 61-12L61-300Q61-402 109.5-455Q158-508 249-508Q373-508 417-419Q461-508 585-508Q676-508 724.5-455Q773-402 773-300L773-60Q773 8 701 8Q629 8 629-60L629-292Q629-343 612-365.5Q595-388 559-388Q487-388 487-292L487-64Q487 4 417 4Q347 4 347-64L347-292Q347-388 275-388Q205-388 205-292L205 56Z"/><clipPath id="mm-g"><path d="M553.1-387.8 L575.8-386.6 592.4-381.4 605.8-372.4 614.7-361.5 622.4-344.6 627.6-319.3 629-292 629.1-54.4 631-39.2 633.5-30.2 637-22.2 641.5-15.1 647-9 653.5-3.8 661 .4 669.5 3.8 684.1 6.9 701 8 717.9 6.9 732.5 3.8 741 .4 748.5-3.8 755.5-9.5 755.5 46.4 738.1 52 715.5 55.4 692.2 55.8 668.8 53 646.1 46.3 631.8 39.2 618.6 30 607.1 18.6 597.6 5.6 590.5-8.5 585.5-23.2 581.6-45.8 581-60 579.9-313.3 572.5-337.7 559.3-340 545.7-337.4 541.8-332.6 538.1-322.3 535.9-309.3 535-292 534.8-55.1 531.7-32.1 525.9-13 516.9 4.3 507.1 17.1 495.3 28.1 482.2 36.8 468.1 43.4 446.3 49.5 423.7 51.9 400.4 51.2 377.5 47.2 362.7 42.1 348.5 34.9 335.5 25.5 324.2 14 315 1 308.1-13.1 301.7-34.9 299.1-57.4 298.6-304.1 296-322.2 291.4-334 287-338.1 278.1-339.9 262.8-337.4 258.9-331.3 255.2-318.7 253.4-304.3 253-292 253 56 205 56 205.1-299.8 206.9-321.3 211-339.8 214.8-350.5 219.7-359.8 225.5-367.8 232.3-374.5 240.1-379.8 248.9-383.8 258.6-386.5 269.3-387.8 280.9-387.8 291.9-386.5 301.9-383.8 310.9-379.8 318.9-374.5 325.9-367.8 331.9-359.8 336.9-350.5 340.9-339.8 343.9-327.8 346.5-307.3 347-292 347.1-58.4 348.9-43.2 353-30.1 356.8-22.6 361.7-15.9 367.5-10.3 374.3-5.6 382.1-1.8 395.6 2.1 411.3 3.9 428.2 3.5 443.1 1.1 451.9-1.8 459.7-5.6 466.5-10.3 472.3-15.9 477.2-22.6 481.1-30.1 485.1-43.2 486.9-58.4 487.1-299.8 489-321.3 491.5-334 495-345.3 499.5-355.3 505-364 511.5-371.3 519-377.3 527.5-382 537-385.3 547.5-387.3Z"/></clipPath><clipPath id="mm-l"><path d="M78.5-12H187.5V56H78.5Z"/></clipPath></defs><use href="#mm-m" fill="currentColor" stroke="#fff" stroke-width="35"/><use href="#mm-m" fill="currentColor" clip-path="url(#mm-l)"/><g clip-path="url(#mm-g)"><rect class="mm-d" x="-626" y="-400" width="1450" height="456" fill="url(#mm-r)"/></g></g></symbol></svg>
 <header class="top">
   <a class="logo" href="/" aria-label="anymcp.chat home"><svg viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="lg-r" gradientUnits="userSpaceOnUse" x1="0" x2="16" spreadMethod="repeat"><stop stop-color="#ff5b7f"/><stop offset=".2" stop-color="#ffb347"/><stop offset=".4" stop-color="#3ddc97"/><stop offset=".6" stop-color="#3fa7ff"/><stop offset=".8" stop-color="#a77bff"/><stop offset="1" stop-color="#ff5b7f"/></linearGradient><clipPath id="lg-b"><rect x="16" y="19" width="9" height="3.4" rx="1"/></clipPath></defs><path d="M4 11V4h7m10 0h7v7m0 10v7h-7m-10 0H4v-7" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M11.5 10.5Q12 15.5 16.5 16 12 16.5 11.5 21.5 11 16.5 6.5 16 11 15.5 11.5 10.5Z" fill="currentColor"/><g class="lg-c" clip-path="url(#lg-b)"><rect class="lg-d" x="-8" y="19" width="48" height="3.4" fill="url(#lg-r)"/></g></svg><b>anymcp<span>.chat</span></b></a>
   <a class="btn sm" href="#faq">Questions</a>
@@ -86,11 +90,11 @@ footer b{color:var(--fg);letter-spacing:-.02em}footer b span{color:#767676;font-
 <main>
 <section class="hero center">
   <div class="wrap">
-    <p class="eyebrow">Open to any web app</p>
+    <p class="eyebrow">Bring your own Claude</p>
     <h1>An <span class="grad">embedded agent</span> for any web app with an MCP server</h1>
     <p class="lead">Your users get their own Claude agent inside your app. It changes <strong>their</strong> data through your MCP tools, and nothing else.</p>
     <div class="actions">
-      <a class="btn primary" href="https://minmax.page">See it on minmax</a>
+      <a class="btn primary" href="https://minmax.page">See it on <svg viewBox="0 0 32 32" aria-hidden="true"><use href="#mm"/></svg>minmax.page</a>
       <a class="btn" href="#how">How it works</a>
     </div>
     <div class="snippet">
@@ -123,7 +127,7 @@ footer b{color:var(--fg);letter-spacing:-.02em}footer b span{color:#767676;font-
 <section class="center" id="provide">
   <div class="wrap">
     <p class="eyebrow">What your app provides</p>
-    <h2>Four things. You likely have two.</h2>
+    <h2>Four things.</h2>
     <div class="cards">
       <div class="card"><div class="ic" aria-hidden="true">1</div><h3>An MCP server</h3><p>And a token for it per user, which your app can create and revoke.</p></div>
       <div class="card"><div class="ic" aria-hidden="true">2</div><h3>A JWKS</h3><p>That verifies your users' session tokens, so the bar knows who is asking.</p></div>
@@ -168,7 +172,7 @@ footer b{color:var(--fg);letter-spacing:-.02em}footer b span{color:#767676;font-
 </section>
 </main>
 
-<footer><b>anymcp<span>.chat</span></b> is open to any web app with an MCP server. See it on <a href="https://minmax.page">minmax.page</a>.</footer>
+<footer><a class="logo" href="/" aria-label="anymcp.chat home"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 11V4h7m10 0h7v7m0 10v7h-7m-10 0H4v-7" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M11.5 10.5Q12 15.5 16.5 16 12 16.5 11.5 21.5 11 16.5 6.5 16 11 15.5 11.5 10.5Z" fill="currentColor"/><g class="lg-c" clip-path="url(#lg-b)"><rect class="lg-d" x="-8" y="19" width="48" height="3.4" fill="url(#lg-r)"/></g></svg><b>anymcp<span>.chat</span></b></a><br>See it live on <a class="mm" href="https://minmax.page"><svg viewBox="0 0 32 32" aria-hidden="true"><use href="#mm"/></svg>minmax.page</a>.</footer>
 
 <script>
 document.getElementById('copy').addEventListener('click', e => {
