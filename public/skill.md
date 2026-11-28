@@ -55,7 +55,7 @@ Add this to the pages where signed-in users should have the agent, and return th
 
 - The bar stays hidden until the user turns the agent on, unless you turn on invite mode (below).
 - If `token` only works after sign-in finishes, call `anymcp.refresh()` after sign-in and after sign-out.
-- Optional attributes: `data-label` (the idle text), `data-theme="light|dark"`, `data-accent="#hex"`, `data-logo="https://…"` (your logo, square, in place of ours: SVG, PNG, WebP or GIF; animated SVG, WebP and GIF play).
+- Optional attributes: `data-label` (the idle text), `data-theme="light|dark"`, `data-accent="#hex"` (or `"rainbow"`), `data-logo="https://…"` (your logo, square, in place of ours: SVG, PNG, WebP or GIF; animated SVG, WebP and GIF play).
 - Listen for `window.addEventListener("anymcp:changed", ...)` and reload the data on screen.
 - Optional, for a landing page: `anymcp.demo(scene, { loop: true })` plays a scripted run in the real bar, with no sign-in and no calls to anymcp. Load the bar with `data-demo=""`, and pass a scene like `[{ user: "...", file: "cv.pdf" }, { tools: ["save_page"], ms: 2500 }, { change: { tool: "save_page" } }, { assistant: "..." }]`. `file` (optional) shows as an attachment on that message. Each `change` fires `anymcp:changed` with that object as `detail`. Put it on its own page and frame it: the panel docks inside the frame. See https://anymcp.chat/demo.
 
