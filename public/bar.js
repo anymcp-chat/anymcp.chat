@@ -461,7 +461,12 @@
     listKey = key;
     clear(list);
     liveBox = null;
-    if (setup) return void list.append(row("asst", "\u25cf", l("div", "", (d) => (d.innerHTML = setupHtml()))));
+    if (setup) {
+      const r = row("asst", "\u25cf", l("div", "", (d) => (d.innerHTML = setupHtml())));
+      // Working on its own (not waiting for the user): the dot blinks, so a long step doesn't look stuck.
+      if (flow && !["error", "confirm", "fly", "ak"].includes(flow.step) && !(flow.step === "claude" && flow.loginUrl)) r.firstChild.classList.add("ak-t-star");
+      return void list.append(r);
+    }
     if (!loaded && !history.length) {
       for (const w of ["58%", "82%", "40%", "70%"]) list.append(l("div", "ak-skel-row", (r) => ((r.style.width = w), r.append(l("div", "ak-shimmer")))));
       return;
