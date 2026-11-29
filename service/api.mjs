@@ -776,7 +776,7 @@ async function handle(req, env, cors, waitUntil) {
       waitUntil((async () => sprites(await creds(agent)).exec(agent.sprite, autoUpdate(env), { timeoutMs: 60e3 }))().catch((e) => console.error("auto-update:", e.message)));
       if (agent.msgs && agent.agentMsgs) waitUntil(drainInbox(env, agent).catch((e) => console.error("inbox:", e.message)));
       return send(200, { agent: { url: agent.url, ...(await status(agent)), ...(agent.source === "ak" && { ak: true }), push: !!agent.push, ...(t.pushAuto?.length && { pushAuto: !!(agent.push && agent.pushAuto) }), unread: agent.unread ?? 0,
-        ...(t.agentMessages && { messages: { on: !!agent.msgs, agent: !!agent.agentMsgs, ...(agent.msgs && { address: agent.msg?.addr }), peers: Object.values(agent.peers ?? {}).map((p) => ({ name: p.name, addr: p.addr, level: p.level ?? "request" })) } }) }, flow: flowView(flow), setup: t.setup?.name }, cors);
+        ...(t.agentMessages && { messages: { on: !!agent.msgs, agent: !!agent.agentMsgs, ...(t.messageGate && { gated: true }), ...(agent.msgs && { address: agent.msg?.addr }), peers: Object.values(agent.peers ?? {}).map((p) => ({ name: p.name, addr: p.addr, level: p.level ?? "request" })) } }) }, flow: flowView(flow), setup: t.setup?.name }, cors);
     }
     if (waiting(flow)) return send(200, { agent: null, flow: flowView(flow), setup: t.setup?.name }, cors);
     // Waiting for the Claude code: just wait. A short exec keeps the Sprite (and the sign-in on it) awake, without the lock.
@@ -918,6 +918,7 @@ async function handle(req, env, cors, waitUntil) {
     // messages: the user's switch for other agents messaging theirs; peer: their level for one sender ({addr, level}).
     if (action === "messages") {
       if (!t.agentMessages) return send(400, { error: "This app doesn't have agent messages on." }, cors);
+      if (t.messageGate) return send(200, { ok: true }, cors); // the app's gate is the consent: the app switches it (its server, action messages)
       await put(env, "agents", k, await setMessages(env, t, tenant, agent, !!on, claims));
       return send(200, { ok: true }, cors);
     }

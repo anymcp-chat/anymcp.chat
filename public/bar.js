@@ -333,7 +333,7 @@
       const check = k === "push" || k === "pushAuto" || k === "messages" || k === "agentMsgs";
       const v = k === "messages" ? agent?.messages?.on : k === "agentMsgs" ? agent?.messages?.agent : agent?.[k];
       if (check) b.setAttribute("role", "menuitemcheckbox"), b.setAttribute("aria-checked", String(!!v));
-      if (k === "messages") b.style.display = agent?.messages ? "" : "none"; // the app has agent messages on
+      if (k === "messages") b.style.display = agent?.messages && !agent.messages.gated ? "" : "none"; // the app has agent messages on, and no gate of its own
       if (k === "agentMsgs") b.style.display = agent?.messages?.on ? "" : "none";
       if (k === "pushAuto") b.style.display = agent?.push && "pushAuto" in agent ? "" : "none"; // the app lists tools, and push is on
       b.append(pendingAct === k ? l("div", "ak-spin ak-menu-spin") : icon(check && v ? "check" : ic, 16), l("span", "", (s) => (s.textContent = pendingAct === k ? busyLabel : k === "off" && offArmed ? "Tap again to turn off" : label)));
