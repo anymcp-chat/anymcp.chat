@@ -670,7 +670,9 @@ async function userApi(req, env, t, tenant) {
     const row = await get(env, "agents", k);
     if (row?.sprite && handles(t, row)) // a hosted agent that handles messages has them in its chat: the latest 20 from there, nothing kept or marked read
       return send(200, { inChat: true, messages: (await readChat(row, true, 20)).map((x) => ({ from: String(x.from).replace(/'s agent$/, ""), address: x.peer, text: x.text, at: x.ts ? new Date(x.ts).toISOString() : null, ...(x.request && { request: true }) })) });
-    const xs = await inboxed(env, inboxKey({ tenant, sub: c.sub }), (xs) => [[], xs]);
+    const ik = inboxKey({ tenant, sub: c.sub });
+    if (!(await get(env, "flows", ik))?.list?.length) return send(200, { messages: [] }); // empty: one read, no lock or writes
+    const xs = await inboxed(env, ik, (xs) => [[], xs]);
     if (!xs) return send(409, { error: "busy, try again in a moment" });
     return send(200, { messages: [...xs.filter((x) => x.request), ...xs.filter((x) => !x.request)].map((x) => ({ from: x.from, address: x.addr, text: x.text, at: new Date(x.at).toISOString(), ...(x.request && { request: true }) })) });
   }
