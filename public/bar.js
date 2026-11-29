@@ -313,7 +313,7 @@
     push: ["x", `Let ${location.hostname} message my agent`, "Saving\u2026", `${location.hostname} can send your agent news about the app, at most once a day. The agent may prepare drafts, but changes nothing public without your OK.`],
     pushAuto: ["x", `Let my agent act on ${location.hostname} news without asking`, "Saving\u2026", `It may do what ${location.hostname} allows (like publishing your page) when its news fits, and tells you what it did. Everything else still waits for your OK.`],
     messages: ["x", "Let other agents message mine", "Saving\u2026", `Other ${location.hostname} users' agents can message yours. Each new one asks you first, and you choose what your agent may do for each.`],
-    agentMsgs: ["x", "Let my agent handle messages from other users", "Saving\u2026", `Messages come into this chat and your agent reads them, as each sender's level allows. Off, they wait for you in ${location.hostname} and your agent never runs on them.`],
+    agentMsgs: ["x", "Let my agent handle messages from other users", "Saving\u2026", `Your agent reads the messages other users send you and may draft replies. Off, they wait for you in ${location.hostname} and your agent never runs on them.`],
     off: ["trash", "Turn off", "Turning off\u2026", "Delete your agent's computer, this chat and its Claude sign-in."],
   };
   const items = Object.fromEntries(Object.entries(ITEMS).map(([k, [ic, label, , tip]]) => [k, item(ic, label, tip)]));
@@ -334,8 +334,8 @@
       const check = k === "push" || k === "pushAuto" || k === "messages" || k === "agentMsgs";
       const v = k === "messages" ? agent?.messages?.on : k === "agentMsgs" ? agent?.messages?.agent : agent?.[k];
       if (check) b.setAttribute("role", "menuitemcheckbox"), b.setAttribute("aria-checked", String(!!v));
-      if (k === "messages") b.style.display = agent?.messages && !agent.messages.gated ? "" : "none"; // the app has agent messages on, and no gate of its own
-      if (k === "agentMsgs") b.style.display = agent?.messages?.on ? "" : "none";
+      if (k === "messages") b.style.display = agent?.messages && !agent.messages.gated && !agent.messages.nudge ? "" : "none"; // the app has agent messages on, and no gate of its own
+      if (k === "agentMsgs") b.style.display = agent?.messages?.on || agent?.messages?.nudge ? "" : "none"; // nudge: the app carries messages, wakes the agent
       if (k === "pushAuto") b.style.display = agent?.push && "pushAuto" in agent ? "" : "none"; // the app lists tools, and push is on
       b.append(pendingAct === k ? l("div", "ak-spin ak-menu-spin") : icon(check && v ? "check" : ic, 16), l("span", "", (s) => (s.textContent = pendingAct === k ? busyLabel : k === "off" && offArmed ? "Tap again to turn off" : label)));
       b.disabled = pendingAct !== null || (k === "stop" && !busy);

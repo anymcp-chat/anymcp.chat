@@ -44,6 +44,7 @@ async function fetchConfig(host) {
     ...(c.secrets === true && { secrets: true }), // the agent asks for keys with secret cards (the page's anymcp.secret takes them)
     ...(Array.isArray(c.pushAuto) && { pushAuto: c.pushAuto.filter((x) => typeof x === "string").slice(0, 50) }), // confirm tools a push may use, for users who allow it
     ...(c.agentMessages === true && { agentMessages: true }), // users' agents may message each other (POST /api/agent-message)
+    ...(c.messageNudge === true && { messageNudge: true }), // the app carries messages itself and wakes the agent for each (POST /api/notify, kind "message")
     ...(httpsUrl(c.messageWebhook) && new URL(c.messageWebhook).host === host && { messageWebhook: c.messageWebhook }), // told when a user has a message waiting
     ...(httpsUrl(c.messageGate) && new URL(c.messageGate).host === host && { messageGate: c.messageGate }), // asked before each message between two users
     ...((c.agentAuto === "*" || Array.isArray(c.agentAuto)) && { agentAuto: c.agentAuto === "*" ? "*" : c.agentAuto.filter((x) => typeof x === "string").slice(0, 50) }), // Bypass's ceiling
@@ -402,6 +403,8 @@ async function accept(env, k, flow, agent, t) {
 // Authorization: Bearer <a JWT from the app's push key (its pushJwksUrl)>. The claims are the whole request:
 // { iss: the app's origin, aud: "https://anymcp.chat", sub: the user, id, text (up to 2,000 characters), exp (at most 10 min) }.
 // Only to users who turned it on in the bar; at most 1 a day and 4 in 30 days each. The same id twice is a no-op.
+// kind: "message" (apps with messageNudge): a pointer to a message the app holds, so the agent drafts a reply. Only to users with
+// "Let my agent handle messages from other users" on; at most 20 a day, apart from news; never the app's pushAuto tools.
 const PUSH_AUD = "https://anymcp.chat";
 const DAY = 864e5;
 // The app's server, by its push key: the JWT's claims, or null.
@@ -432,30 +435,32 @@ async function notify(req, env, t, tenant) {
   if (!c) return send(401, { error: "unauthorized: sign a JWT with iss (your origin), aud, sub, id, text and exp within 10 minutes" });
   if (typeof c.text !== "string" || !c.text.trim() || c.text.length > 2000) return send(400, { error: "text must be 1 to 2,000 characters" });
   if (!/^[\w.:-]{1,64}$/.test(c.id ?? "")) return send(400, { error: "id must be 1 to 64 letters, digits or _.:-" });
+  const nudge = c.kind === "message", field = nudge ? "nudges" : "pushes";
+  if (nudge && !t.messageNudge) return send(403, { error: "This app has no messageNudge in its anymcp.json." });
   await init(env.DB);
   const k = `${tenant}:${c.sub}`;
   if (!(await lock(env, k))) return send(200, { skipped: "busy" });
   let agent;
   try {
     agent = await get(env, "agents", k);
-    if (!agent) return send(200, { skipped: "no agent" });
-    if (!agent.push) return send(200, { skipped: "off" });
-    const p = (agent.pushes ?? []).filter((x) => now() - x.at < 30 * DAY);
+    if (!agent?.sprite) return send(200, { skipped: "no agent" });
+    if (!(nudge ? handles(t, agent) : agent.push)) return send(200, { skipped: "off" });
+    const p = (agent[field] ?? []).filter((x) => now() - x.at < (nudge ? DAY : 30 * DAY));
     if (p.some((x) => x.id === c.id)) return send(200, { delivered: true, duplicate: true });
-    if (p.some((x) => now() - x.at < DAY) || p.length >= 4) return send(200, { skipped: "limit" });
-    await put(env, "agents", k, Object.assign(agent, { pushes: [...p, { id: c.id, at: now() }] })); // before the turn: a retry meanwhile is a duplicate
+    if (nudge ? p.length >= 20 : p.some((x) => now() - x.at < DAY) || p.length >= 4) return send(200, { skipped: "limit" });
+    await put(env, "agents", k, Object.assign(agent, { [field]: [...p, { id: c.id, at: now() }] })); // before the turn: a retry meanwhile is a duplicate
   } finally {
     await unlock(env, k);
   }
   // pushAuto: only the app's listed confirm tools, only if this user allowed it (read now, so the app can take one back at once).
-  const auto = agent.pushAuto ? (t.pushAuto ?? []).filter((x) => t.confirm.includes(x)) : [];
+  const auto = agent.pushAuto && !nudge ? (t.pushAuto ?? []).filter((x) => t.confirm.includes(x)) : [];
   const code = await deliver(env, agent, { from: new URL(c.iss).host, text: c.text, auto });
   const a = await get(env, "agents", k);
   if (code === "200") {
     if (a) await put(env, "agents", k, { ...a, unread: (a.unread ?? 0) + 1 });
     return send(200, { delivered: true });
   }
-  if (a) await put(env, "agents", k, { ...a, pushes: (a.pushes ?? []).filter((x) => x.id !== c.id) }); // not delivered: doesn't count
+  if (a) await put(env, "agents", k, { ...a, [field]: (a[field] ?? []).filter((x) => x.id !== c.id) }); // not delivered: doesn't count
   return send(200, { skipped: code === "409" ? "busy" : "unreachable" });
 }
 
@@ -658,10 +663,10 @@ async function setPeer(env, k, agent, addr, level) {
 async function userApi(req, env, t, tenant) {
   if (req.method !== "POST") return send(405, { error: "Use POST." });
   if (!t.pushJwksUrl) return send(403, { error: "This app has no pushJwksUrl in its anymcp.json." });
-  if (!t.agentMessages) return send(403, { error: "This app doesn't have agent messages on." });
   const c = await pushClaims(req, t);
   if (!c?.sub) return send(401, { error: "unauthorized: sign a JWT with iss (your origin), aud, sub and exp within 10 minutes" });
   const b = await body(req);
+  if (!t.agentMessages && !(t.messageNudge && b.action === "agent")) return send(403, { error: "This app doesn't have agent messages on." });
   await init(env.DB);
   const k = `${tenant}:${c.sub}`;
   if (b.action === "send") return sendMessage(env, t, tenant, c.sub, b.to, b.text, true);
@@ -779,7 +784,8 @@ async function handle(req, env, cors, waitUntil) {
       waitUntil((async () => sprites(await creds(agent)).exec(agent.sprite, autoUpdate(env), { timeoutMs: 60e3 }))().catch((e) => console.error("auto-update:", e.message)));
       if (agent.msgs && handles(t, agent)) waitUntil(drainInbox(env, agent).catch((e) => console.error("inbox:", e.message)));
       return send(200, { agent: { url: agent.url, ...(await status(agent)), ...(agent.source === "ak" && { ak: true }), push: !!agent.push, ...(t.pushAuto?.length && { pushAuto: !!(agent.push && agent.pushAuto) }), unread: agent.unread ?? 0,
-        ...(t.agentMessages && { messages: { on: !!agent.msgs, agent: handles(t, agent), ...(t.messageGate && { gated: true }), ...(agent.msgs && { address: agent.msg?.addr }), peers: Object.values(agent.peers ?? {}).map((p) => ({ name: p.name, addr: p.addr, level: p.level ?? "request" })) } }) }, flow: flowView(flow), setup: t.setup?.name }, cors);
+        ...(t.agentMessages && { messages: { on: !!agent.msgs, agent: handles(t, agent), ...(t.messageGate && { gated: true }), ...(agent.msgs && { address: agent.msg?.addr }), peers: Object.values(agent.peers ?? {}).map((p) => ({ name: p.name, addr: p.addr, level: p.level ?? "request" })) } }),
+        ...(!t.agentMessages && t.messageNudge && { messages: { on: false, nudge: true, agent: handles(t, agent) } }) }, flow: flowView(flow), setup: t.setup?.name }, cors);
     }
     if (waiting(flow)) return send(200, { agent: null, flow: flowView(flow), setup: t.setup?.name }, cors);
     // Waiting for the Claude code: just wait. A short exec keeps the Sprite (and the sign-in on it) awake, without the lock.
