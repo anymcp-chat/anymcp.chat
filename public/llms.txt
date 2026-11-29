@@ -1,0 +1,7 @@
+# anymcp.chat
+
+> An embedded agent for any web app with an MCP server. Each of your users gets their own Claude agent inside your app, using only your MCP server's tools. It runs on the user's own Fly.io Sprite with their own Claude sign-in.
+
+- [skill.md](https://anymcp.chat/skill.md): the instructions your coding agent follows to add anymcp.chat to your app (plain Markdown for agents)
+- [Home](https://anymcp.chat/): what it is and how it works
+- [Source](https://github.com/anymcp-chat/anymcp.chat)
