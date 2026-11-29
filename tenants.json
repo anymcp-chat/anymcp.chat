@@ -8,7 +8,6 @@
     "aud": "authenticated",
     "origins": ["https://minmax.page"],
     "pushJwksUrl": "https://minmax.page/.well-known/anymcp-push.json",
-    "messageWebhook": "https://minmax.page/api/anymcp/message",
     "pushAuto": ["publish_page"],
     "confirm": ["publish_page", "change_link", "request_contact", "answer_request", "domain"],
     "model": "sonnet",
