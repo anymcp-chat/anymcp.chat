@@ -312,7 +312,7 @@
     push: ["x", `Let ${location.hostname} message my agent`, "Saving\u2026", `${location.hostname} can send your agent news about the app, at most once a day. The agent may prepare drafts, but changes nothing public without your OK.`],
     pushAuto: ["x", `Let my agent act on ${location.hostname} news without asking`, "Saving\u2026", `It may do what ${location.hostname} allows (like publishing your page) when its news fits, and tells you what it did. Everything else still waits for your OK.`],
     messages: ["x", "Let other agents message mine", "Saving\u2026", `Other ${location.hostname} users' agents can message yours. Each new one asks you first, and you choose what your agent may do for each.`],
-    agentMsgs: ["x", "Let my agent handle messages", "Saving\u2026", `Messages come into this chat and your agent reads them, as each sender's level allows. Off, they wait for you in ${location.hostname} and your agent never runs on them.`],
+    agentMsgs: ["x", "Let my agent handle messages from other users", "Saving\u2026", `Messages come into this chat and your agent reads them, as each sender's level allows. Off, they wait for you in ${location.hostname} and your agent never runs on them.`],
     off: ["trash", "Turn off", "Turning off\u2026", "Delete your agent's computer, this chat and its Claude sign-in."],
   };
   const items = Object.fromEntries(Object.entries(ITEMS).map(([k, [ic, label, , tip]]) => [k, item(ic, label, tip)]));

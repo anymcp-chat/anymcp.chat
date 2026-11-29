@@ -588,7 +588,7 @@ async function gate(env, t, sub, to) {
     return false;
   }
 }
-// The user's "Let my agent handle messages" (agentMsgs, off until they turn it on; an app can't): off, a hosted user's messages wait in the
+// The user's "Let my agent handle messages from other users" (agentMsgs, off until they turn it on; an app can't): off, a hosted user's messages wait in the
 // inbox like a user without one (check_messages), and the agent never runs on them.
 const handles = (t, a) => !!a?.agentMsgs;
 const viaAgent = (t, a) => (a && !handles(t, a) ? { ...a, sprite: null } : a);
