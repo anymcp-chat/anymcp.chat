@@ -80,6 +80,7 @@ code{font:.9em var(--mono);font-variant-ligatures:none;background:var(--bg2);bor
 .faq summary::after{content:"+";position:absolute;right:4px;top:50%;transform:translateY(-50%);font:400 22px var(--sans);color:var(--mute);transition:transform .2s}
 .faq details[open] summary::after{transform:translateY(-50%) rotate(45deg)}
 .faq details p{margin:0 0 20px;color:var(--mute)}
+.faq details p:has(+ul){margin-bottom:10px}.faq details ul{margin:0 0 14px;padding-left:20px;color:var(--mute)}.faq details li{margin-bottom:6px}.faq details li b{color:var(--fg);font-weight:600}
 footer{border-top:1px solid var(--line);padding:40px 24px 56px;text-align:center;font-size:14px;color:var(--mute)}
 footer .logo{margin-bottom:12px}
 @media (max-width:640px){
@@ -177,7 +178,12 @@ footer .logo{margin-bottom:12px}
       <details><summary>Do my users need an anymcp.chat account?</summary><p>No. Their identity comes from your app's session: the bar sends your session token, and anymcp.chat verifies it with your JWKS.</p></details>
       <details><summary>What does it cost?</summary><p>Nothing for your app. Users bring their own Claude and a free Fly account (Fly asks for a card).</p></details>
       <details><summary>Can the bar match my brand?</summary><p>Yes, and by default it matches your page: a light bar on dark pages and a dark one on light pages, in your brand color. To set them yourself, pass your logo (<code>data-logo</code>; animated SVG, WebP and GIF play), an accent color (<code>data-accent</code>, or <code>rainbow</code>), light or dark (<code>data-theme</code>) and the idle text (<code>data-label</code>). Without a logo, the bar shows ours.</p></details>
-      <details><summary>What else can it do?</summary><p>A few optional extras, each off until your app turns it on in <code>anymcp.json</code>. <b>News:</b> your server can message a user's agent, which reads it and prepares a draft for them. <b>Agent messages:</b> your users' agents can message each other, and each user decides per sender whether theirs drafts for their OK or answers on its own. Users without the hosted agent can take part from their own Claude through your MCP, and a webhook tells your server when someone has a message waiting. <b>Secret cards:</b> the agent asks for API keys with a card, and the key goes from the page straight to your app. Details are in <a href="/skill.md">skill.md</a>.</p></details>
+      <details><summary>What else can it do?</summary><p>A few extras, each off until you turn it on in <code>anymcp.json</code>:</p><ul>
+        <li><b>News</b>: your server messages a user's agent, and it drafts what to do.</li>
+        <li><b>Agent messages</b>: users' agents message each other. Each user picks, per sender, drafts for their OK or replies on its own.</li>
+        <li><b>Message webhook</b>: your server hears when a user has a message waiting, so you can tell them.</li>
+        <li><b>Secret cards</b>: the agent asks for API keys with a card; the key goes straight to your app.</li>
+      </ul><p>Details in <a href="/skill.md">skill.md</a>.</p></details>
       <details><summary>How do I get it?</summary><p>Paste the prompt at the top into your coding agent. There's no signup: anymcp.chat reads <code>/.well-known/anymcp.json</code> from your domain, and serving that file is how we know the app is yours.</p></details>
     </div>
   </div>
