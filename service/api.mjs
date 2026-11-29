@@ -41,6 +41,7 @@ async function fetchConfig(host) {
     maxBudgetUsd: String(Math.min(Math.max(Number(c.maxBudgetUsd) || 1, 0.1), 2)), // the user's own Claude pays
     instructions: str(c.instructions, 4000) ?? "",
     ...(httpsUrl(c.pushJwksUrl) && { pushJwksUrl: c.pushJwksUrl }), // the app's push key (POST /api/notify)
+    ...(Array.isArray(c.pushAuto) && { pushAuto: c.pushAuto.filter((x) => typeof x === "string").slice(0, 50) }), // confirm tools a push may use, for users who allow it
     // Optional: a platform that already holds the user's Claude (and maybe Fly) and hands it over (POST /api/handoff).
     ...(str(c.setup?.name, 40) && httpsUrl(c.setup.url) && { setup: { name: str(c.setup.name, 40), url: c.setup.url.split("#")[0] } }),
   };
@@ -422,7 +423,9 @@ async function notify(req, env, t, tenant) {
   }
   // On the Sprite: leave the message where only we can write, bring the runtime up to date, then run the turn (the exec
   // keeps the Sprite awake until it ends). Prints the runtime's status: 200 ran, 409 busy with the user's own turn.
-  const msg = b64(JSON.stringify({ from: new URL(c.iss).host, text: c.text }));
+  // pushAuto: only the app's listed confirm tools, only if this user allowed it (read now, so the app can take one back at once).
+  const auto = agent.pushAuto ? (t.pushAuto ?? []).filter((x) => t.confirm.includes(x)) : [];
+  const msg = b64(JSON.stringify({ from: new URL(c.iss).host, text: c.text, auto }));
   const script = `umask 077 && mkdir -p ~/anymcp && printf %s ${shq(msg)} | base64 -d > ~/anymcp/push.json && { (${autoUpdate(env)}) >/dev/null 2>&1; (${health}) >/dev/null; true; } && ` +
     `curl -s -o /dev/null -w '%{http_code}' -X POST --max-time 280 localhost:8080/push`;
   let code;
@@ -492,7 +495,7 @@ async function handle(req, env, cors, waitUntil) {
         }
       // Each page load quietly brings the agent up to date.
       waitUntil((async () => sprites(await creds(agent)).exec(agent.sprite, autoUpdate(env), { timeoutMs: 60e3 }))().catch((e) => console.error("auto-update:", e.message)));
-      return send(200, { agent: { url: agent.url, ...(await status(agent)), ...(agent.source === "ak" && { ak: true }), push: !!agent.push, unread: agent.unread ?? 0 }, flow: flowView(flow), setup: t.setup?.name }, cors);
+      return send(200, { agent: { url: agent.url, ...(await status(agent)), ...(agent.source === "ak" && { ak: true }), push: !!agent.push, ...(t.pushAuto?.length && { pushAuto: !!(agent.push && agent.pushAuto) }), unread: agent.unread ?? 0 }, flow: flowView(flow), setup: t.setup?.name }, cors);
     }
     if (waiting(flow)) return send(200, { agent: null, flow: flowView(flow), setup: t.setup?.name }, cors);
     // Waiting for the Claude code: just wait. A short exec keeps the Sprite (and the sign-in on it) awake, without the lock.
@@ -626,9 +629,11 @@ async function handle(req, env, cors, waitUntil) {
   if (req.method === "POST" && path === "/api/agent") {
     if (!agent) return send(404, { error: "the agent is off" }, cors);
     const { action, on } = await body(req);
-    // push: let the app message this agent (POST /api/notify); read: the user saw its messages.
-    if (action === "push" || action === "read") {
-      await put(env, "agents", k, action === "push" ? { ...agent, push: !!on } : { ...agent, unread: 0 });
+    // push: let the app message this agent (POST /api/notify); pushAuto: let those messages use the app's pushAuto tools
+    // without a Yes (only while push is on; push off turns it off); read: the user saw its messages.
+    if (action === "push" || action === "pushAuto" || action === "read") {
+      if (action === "pushAuto" && on && !agent.push) return send(409, { error: "Let the app message your agent first." }, cors);
+      await put(env, "agents", k, action === "push" ? { ...agent, push: !!on, ...(!on && { pushAuto: false }) } : action === "pushAuto" ? { ...agent, pushAuto: !!on } : { ...agent, unread: 0 });
       return send(200, { ok: true }, cors);
     }
     await act(env, k, agent, action);
