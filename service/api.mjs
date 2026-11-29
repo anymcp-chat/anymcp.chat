@@ -413,8 +413,9 @@ async function pushClaims(req, t) {
 async function deliver(env, agent, msg) {
   if (!agent.sprite) // no hosted agent (phase 1b): kept for the app's check_messages, at most 100
     return (await inboxed(env, inboxKey(agent), (xs) => xs.length < 100 ? [[...xs, { at: now(), from: msg.from, addr: msg.addr, text: msg.text, ...(msg.request && { request: true }) }], "202"] : [xs, "full"])) ?? "busy";
-  const script = `umask 077 && mkdir -p ~/anymcp && printf %s ${shq(b64(JSON.stringify(msg)))} | base64 -d > ~/anymcp/push.json && { (${autoUpdate(env)}) >/dev/null 2>&1; (${health}) >/dev/null; true; } && ` +
-    `curl -s -o /dev/null -w '%{http_code}' -X POST --max-time 280 localhost:8080/push`;
+  const key = hex(16); // only this exec's curl knows it: the runtime's /push is on the Sprite's public URL
+  const script = `umask 077 && mkdir -p ~/anymcp && printf %s ${shq(b64(JSON.stringify({ ...msg, key })))} | base64 -d > ~/anymcp/push.json && { (${autoUpdate(env)}) >/dev/null 2>&1; (${health}) >/dev/null; true; } && ` +
+    `curl -s -o /dev/null -w '%{http_code}' -X POST --max-time 280 -H 'x-push-key: ${key}' localhost:8080/push`;
   try {
     return (await sprites(await creds(agent)).exec(agent.sprite, script, { timeoutMs: 300e3 })).out.slice(-3);
   } catch (e) {

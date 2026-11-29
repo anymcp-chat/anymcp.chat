@@ -301,12 +301,13 @@ http
     if (req.method === "OPTIONS") return res.writeHead(204).end();
     const url = new URL(req.url, "http://x");
     if (url.pathname === "/health") return json(res, 200, { ok: true, busy: busy() });
-    // An app's message (POST /api/notify on the service): only the service can write INBOX, so this needs no token.
-    // It answers with the turn's SSE, so the service's exec keeps the Sprite awake until the turn ends.
+    // An app's message (POST /api/notify on the service): only the service can write INBOX, and its one-time key must
+    // match, so a caller from outside can't take the turn's SSE. The service's exec keeps the Sprite awake until it ends.
     if (req.method === "POST" && url.pathname === "/push") {
       let m;
       try {
         m = JSON.parse(fs.readFileSync(INBOX, "utf8"));
+        if (!m.key || req.headers["x-push-key"] !== m.key) throw new Error("wrong key");
         fs.rmSync(INBOX);
       } catch {
         return json(res, 404, { error: "no message" });
