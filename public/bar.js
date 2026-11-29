@@ -312,12 +312,13 @@
     push: ["x", `Let ${location.hostname} message my agent`, "Saving\u2026", `${location.hostname} can send your agent news about the app, at most once a day. The agent may prepare drafts, but changes nothing public without your OK.`],
     pushAuto: ["x", `Let my agent act on ${location.hostname} news without asking`, "Saving\u2026", `It may do what ${location.hostname} allows (like publishing your page) when its news fits, and tells you what it did. Everything else still waits for your OK.`],
     messages: ["x", "Let other agents message mine", "Saving\u2026", `Other ${location.hostname} users' agents can message yours. Each new one asks you first, and you choose what your agent may do for each.`],
+    agentMsgs: ["x", "Let my agent handle messages", "Saving\u2026", `Messages come into this chat and your agent reads them, as each sender's level allows. Off, they wait for you in ${location.hostname} and your agent never runs on them.`],
     off: ["trash", "Turn off", "Turning off\u2026", "Delete your agent's computer, this chat and its Claude sign-in."],
   };
   const items = Object.fromEntries(Object.entries(ITEMS).map(([k, [ic, label, , tip]]) => [k, item(ic, label, tip)]));
   const peersBox = l("div"); // agents that messaged this one: a level each (the switch's list)
   menu.append(menuId, ...Object.values(items));
-  items.messages.after(peersBox);
+  items.agentMsgs.after(peersBox);
   show(menu, false);
   const scroller = l("div", "ak-ov-scroll"), list = l("div", "ak-ov-list"), foot = l("div", "ak-ov-foot");
   scroller.append(l("div", "ak-ov-sentinel"), list);
@@ -329,10 +330,11 @@
     for (const [k, b] of Object.entries(items)) {
       const [ic, label, busyLabel] = ITEMS[k];
       clear(b);
-      const check = k === "push" || k === "pushAuto" || k === "messages";
-      const v = k === "messages" ? agent?.messages?.on : agent?.[k];
+      const check = k === "push" || k === "pushAuto" || k === "messages" || k === "agentMsgs";
+      const v = k === "messages" ? agent?.messages?.on : k === "agentMsgs" ? agent?.messages?.agent : agent?.[k];
       if (check) b.setAttribute("role", "menuitemcheckbox"), b.setAttribute("aria-checked", String(!!v));
       if (k === "messages") b.style.display = agent?.messages ? "" : "none"; // the app has agent messages on
+      if (k === "agentMsgs") b.style.display = agent?.messages?.on ? "" : "none";
       if (k === "pushAuto") b.style.display = agent?.push && "pushAuto" in agent ? "" : "none"; // the app lists tools, and push is on
       b.append(pendingAct === k ? l("div", "ak-spin ak-menu-spin") : icon(check && v ? "check" : ic, 16), l("span", "", (s) => (s.textContent = pendingAct === k ? busyLabel : k === "off" && offArmed ? "Tap again to turn off" : label)));
       b.disabled = pendingAct !== null || (k === "stop" && !busy);
@@ -411,6 +413,10 @@
     await svc("/api/agent", { action: "messages", on: !!v });
     await refresh();
   }
+  on(items.agentMsgs, "click", () => menuAct("agentMsgs", async () => {
+    await svc("/api/agent", { action: "agent", on: !agent.messages?.agent });
+    await refresh();
+  }));
   async function peer(addr, level) {
     await svc("/api/agent", { action: "peer", addr, level });
     await refresh();
