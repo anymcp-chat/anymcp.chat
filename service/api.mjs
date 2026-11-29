@@ -45,7 +45,6 @@ async function fetchConfig(host) {
     ...(Array.isArray(c.pushAuto) && { pushAuto: c.pushAuto.filter((x) => typeof x === "string").slice(0, 50) }), // confirm tools a push may use, for users who allow it
     ...(c.agentMessages === true && { agentMessages: true }), // users' agents may message each other (POST /api/agent-message)
     ...(httpsUrl(c.messageWebhook) && new URL(c.messageWebhook).host === host && { messageWebhook: c.messageWebhook }), // told when a user has a message waiting
-    ...(typeof c.agentHandlesMessages === "boolean" && { agentHandlesMessages: c.agentHandlesMessages }), // the default of the user's switch (left out: true)
     ...(httpsUrl(c.messageGate) && new URL(c.messageGate).host === host && { messageGate: c.messageGate }), // asked before each message between two users
     ...((c.agentAuto === "*" || Array.isArray(c.agentAuto)) && { agentAuto: c.agentAuto === "*" ? "*" : c.agentAuto.filter((x) => typeof x === "string").slice(0, 50) }), // Bypass's ceiling
     // Optional: a platform that already holds the user's Claude (and maybe Fly) and hands it over (POST /api/handoff).
@@ -589,9 +588,9 @@ async function gate(env, t, sub, to) {
     return false;
   }
 }
-// The user's "Let my agent handle messages" (agentMsgs; unset: the app's agentHandlesMessages, else on): off, a hosted user's messages wait in the
+// The user's "Let my agent handle messages" (agentMsgs, off until they turn it on; an app can't): off, a hosted user's messages wait in the
 // inbox like a user without one (check_messages), and the agent never runs on them.
-const handles = (t, a) => a?.agentMsgs ?? t?.agentHandlesMessages ?? true;
+const handles = (t, a) => !!a?.agentMsgs;
 const viaAgent = (t, a) => (a && !handles(t, a) ? { ...a, sprite: null } : a);
 // The app's server checks one user (its push key, the user's sub as the JWT's sub): can other agents message theirs?
 async function reachable(req, env, t, tenant) {
