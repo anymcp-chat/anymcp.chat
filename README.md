@@ -23,15 +23,18 @@ All routes except `/health` need `Authorization: Bearer <the user's SaaS session
 - `POST /messages {text, images?: [{type, data}]}` (up to 4 base64 photos) → SSE frames: `text` (delta), `tool` {name}, `changed` {tool} (a write tool succeeded), then `done` {text} or `error` {error}. One turn at a time (409 when busy).
 - `GET /conversation` → `{history, busy}`
 - `POST /cancel`, `POST /restart` (new session, clears history)
+- `POST /push` (no token): runs the app message the service left in `~/anymcp/push.json` as one turn (never confirmed, $0.25 budget), and answers with its SSE like `/messages`. 404 without a message, 409 when busy.
 - `GET /health`
 
 Tools in `CONFIRM_TOOLS` are blocked unless the user's message starts with "Yes" (the agent asks with an `options` block first).
 
 ## Service API (`/api/*?tenant=<id>`, `Authorization: Bearer <the user's SaaS session JWT>`)
-- `GET /api/agent` → `{agent: {url, status, ak?} | null, flow}`. `flow.step` is one of starting, fly (`userCode`, `verifyUrl`, `expiresIn` seconds), ak (`akUrl`), confirm (`label`), sprite, claude (`loginUrl`), connector, install, or error. Each call during setup advances it by one step, so the bar polls it every 3 s.
+- `GET /api/agent` → `{agent: {url, status, ak?, push, unread} | null, flow}`. `flow.step` is one of starting, fly (`userCode`, `verifyUrl`, `expiresIn` seconds), ak (`akUrl`), confirm (`label`), sprite, claude (`loginUrl`), connector, install, or error. Each call during setup advances it by one step, so the bar polls it every 3 s.
 - `POST /api/enable {mcpToken}` starts the flow. `mcpToken` is the user's token for the SaaS's MCP. With `ak: true` (only for apps whose anymcp.json has `setup`) it waits for that setup provider instead: `akUrl` opens `setup.url` with a one-time code (10 min) tied to this user, in the URL's fragment (`#code=…&app=…`). With an agent that provider set up already on, `ak: true` switches its Claude instead (`flow.update`). `GET /api/agent` returns `setup` (the provider's name) so the bar goes straight to that provider on Turn on (with "Use my own Fly and Claude instead"), and offers "Use my {name} setup" only there. If the host page is the provider (it defines `window.anymcp.setup` and `setup.url` is the page's origin), the bar calls `await anymcp.setup({code, app})` instead of opening a tab, then confirms by itself: the Turn on tap in the provider's own page is the consent, and the code never leaves the page.
 - `POST /api/confirm {ok}`: the user's yes or no to the provider's offer (step confirm). No keeps the agent's current setup.
 - `POST /api/claude {code}` passes in the code from Claude's sign-in page.
+- `POST /api/agent {action: push, on}` lets the app message this agent (off by default; the agent row keeps it, so Turn off removes it); `{action: read}` clears its unread count.
+- `POST /api/notify` (server to server, a JWT from the app's `pushJwksUrl` key instead of the user's): an app message to one user's agent, written to the Sprite and run there. Claims, limits and answers are in `public/skill.md`.
 - `POST /api/agent {action: restart | update | delete}`. Delete removes the Sprite and the Claude connector (not a setup provider's); the SaaS revokes its own MCP token.
 - `POST /api/handoff` (no tenant, no JWT, unsigned): the setup provider's server. The one-time code is the permission. `{code, identity_assertion?, connection_id | claude: {base_url, token, model}}` offers the user that Claude (and Fly); the bar asks them to confirm, then installs on `ak-anymcp-<app>-<id>`, or swaps the Claude of their provider-made agent in place (where `identity_assertion` may be left out). Without `identity_assertion` (Claude only, so `claude`, not `connection_id`), the user signs in to Fly here next and the agent installs with that Claude. → `{sprite, app}` or `{error}`.
 
@@ -45,4 +48,5 @@ Optional: `data-label` (idle text, default "Whatsup?"), `data-theme="light|dark"
 - The bar stays hidden until the user has an agent or is setting one up.
 - `anymcp.enable(mcpToken)` starts setup and opens the panel. Call it from the app's "Enable agent" control.
 - `anymcp.refresh()` re-checks the agent after sign-in or sign-out (or after setting `anymcp.token` late). `anymcp.open()` opens the panel.
-- Events on `window`: `anymcp:status {on, setup}` after each check, and `anymcp:changed {tool}` when a write tool succeeded, so the app can reload what's on screen.
+- `anymcp.push(true|false)` lets the app message the agent (as the menu's toggle does).
+- Events on `window`: `anymcp:status {on, setup, offered, push, unread}` after each check, and `anymcp:changed {tool}` when a write tool succeeded, so the app can reload what's on screen.

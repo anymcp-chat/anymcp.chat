@@ -40,6 +40,7 @@ async function fetchConfig(host) {
     model: ["sonnet", "haiku", "opus"].includes(c.model) ? c.model : "sonnet",
     maxBudgetUsd: String(Math.min(Math.max(Number(c.maxBudgetUsd) || 1, 0.1), 2)), // the user's own Claude pays
     instructions: str(c.instructions, 4000) ?? "",
+    ...(httpsUrl(c.pushJwksUrl) && { pushJwksUrl: c.pushJwksUrl }), // the app's push key (POST /api/notify)
     // Optional: a platform that already holds the user's Claude (and maybe Fly) and hands it over (POST /api/handoff).
     ...(str(c.setup?.name, 40) && httpsUrl(c.setup.url) && { setup: { name: str(c.setup.name, 40), url: c.setup.url.split("#")[0] } }),
   };
@@ -390,6 +391,56 @@ async function accept(env, k, flow, agent, t) {
   return to(flow, "install", `installing the agent with your ${flow.provider} setup`);
 }
 
+// ---- an app's message to a user's agent: POST /api/notify?tenant=<id>, server to server ----
+// Authorization: Bearer <a JWT from the app's push key (its pushJwksUrl)>. The claims are the whole request:
+// { iss: the app's origin, aud: "https://anymcp.chat", sub: the user, id, text (up to 2,000 characters), exp (at most 10 min) }.
+// Only to users who turned it on in the bar; at most 1 a day and 4 in 30 days each. The same id twice is a no-op.
+const PUSH_AUD = "https://anymcp.chat";
+const DAY = 864e5;
+async function notify(req, env, t, tenant) {
+  if (req.method !== "POST") return send(405, { error: "Use POST." });
+  if (!t.pushJwksUrl) return send(403, { error: "This app has no pushJwksUrl in its anymcp.json." });
+  if (!verifiers.has(t.pushJwksUrl)) verifiers.set(t.pushJwksUrl, verifier({ jwksUrl: t.pushJwksUrl, aud: PUSH_AUD }));
+  const c = await verifiers.get(t.pushJwksUrl)((req.headers.get("authorization") ?? "").replace(/^Bearer /i, ""));
+  if (!c || !t.origins.includes(c.iss) || c.exp * 1000 - now() > 600e3) return send(401, { error: "unauthorized: sign a JWT with iss (your origin), aud, sub, id, text and exp within 10 minutes" });
+  if (typeof c.text !== "string" || !c.text.trim() || c.text.length > 2000) return send(400, { error: "text must be 1 to 2,000 characters" });
+  if (!/^[\w.:-]{1,64}$/.test(c.id ?? "")) return send(400, { error: "id must be 1 to 64 letters, digits or _.:-" });
+  await init(env.DB);
+  const k = `${tenant}:${c.sub}`;
+  if (!(await lock(env, k))) return send(200, { skipped: "busy" });
+  let agent;
+  try {
+    agent = await get(env, "agents", k);
+    if (!agent) return send(200, { skipped: "no agent" });
+    if (!agent.push) return send(200, { skipped: "off" });
+    const p = (agent.pushes ?? []).filter((x) => now() - x.at < 30 * DAY);
+    if (p.some((x) => x.id === c.id)) return send(200, { delivered: true, duplicate: true });
+    if (p.some((x) => now() - x.at < DAY) || p.length >= 4) return send(200, { skipped: "limit" });
+    await put(env, "agents", k, Object.assign(agent, { pushes: [...p, { id: c.id, at: now() }] })); // before the turn: a retry meanwhile is a duplicate
+  } finally {
+    await unlock(env, k);
+  }
+  // On the Sprite: leave the message where only we can write, bring the runtime up to date, then run the turn (the exec
+  // keeps the Sprite awake until it ends). Prints the runtime's status: 200 ran, 409 busy with the user's own turn.
+  const msg = b64(JSON.stringify({ from: new URL(c.iss).host, text: c.text }));
+  const script = `umask 077 && mkdir -p ~/anymcp && printf %s ${shq(msg)} | base64 -d > ~/anymcp/push.json && { (${autoUpdate(env)}) >/dev/null 2>&1; (${health}) >/dev/null; true; } && ` +
+    `curl -s -o /dev/null -w '%{http_code}' -X POST --max-time 280 localhost:8080/push`;
+  let code;
+  try {
+    code = (await sprites(await creds(agent)).exec(agent.sprite, script, { timeoutMs: 300e3 })).out.slice(-3);
+  } catch (e) {
+    console.error("notify:", e.message);
+    code = e.name === "TimeoutError" ? "200" : "error"; // timed out mid-turn: it's in the chat
+  }
+  const a = await get(env, "agents", k);
+  if (code === "200") {
+    if (a) await put(env, "agents", k, { ...a, unread: (a.unread ?? 0) + 1 });
+    return send(200, { delivered: true });
+  }
+  if (a) await put(env, "agents", k, { ...a, pushes: (a.pushes ?? []).filter((x) => x.id !== c.id) }); // not delivered: doesn't count
+  return send(200, { skipped: code === "409" ? "busy" : "unreachable" });
+}
+
 // ---- http ----
 const send = (code, body, headers = {}) => new Response(JSON.stringify(body), { status: code, headers: { "content-type": "application/json", "cache-control": "no-store", ...headers } });
 async function body(req) {
@@ -407,6 +458,7 @@ async function handle(req, env, cors, waitUntil) {
   if (origin && t.origins.includes(origin))
     Object.assign(cors, { "access-control-allow-origin": origin, vary: "origin", "access-control-allow-headers": "authorization, content-type", "access-control-allow-methods": "GET, POST" });
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+  if (u.pathname === "/api/notify") return notify(req, env, t, tenant);
   const claims = await verify(t, (req.headers.get("authorization") ?? "").replace(/^Bearer /i, ""));
   if (!claims) return send(401, { error: "unauthorized" }, cors);
   await init(env.DB);
@@ -440,7 +492,7 @@ async function handle(req, env, cors, waitUntil) {
         }
       // Each page load quietly brings the agent up to date.
       waitUntil((async () => sprites(await creds(agent)).exec(agent.sprite, autoUpdate(env), { timeoutMs: 60e3 }))().catch((e) => console.error("auto-update:", e.message)));
-      return send(200, { agent: { url: agent.url, ...(await status(agent)), ...(agent.source === "ak" && { ak: true }) }, flow: flowView(flow), setup: t.setup?.name }, cors);
+      return send(200, { agent: { url: agent.url, ...(await status(agent)), ...(agent.source === "ak" && { ak: true }), push: !!agent.push, unread: agent.unread ?? 0 }, flow: flowView(flow), setup: t.setup?.name }, cors);
     }
     if (waiting(flow)) return send(200, { agent: null, flow: flowView(flow), setup: t.setup?.name }, cors);
     // Waiting for the Claude code: just wait. A short exec keeps the Sprite (and the sign-in on it) awake, without the lock.
@@ -573,7 +625,13 @@ async function handle(req, env, cors, waitUntil) {
   }
   if (req.method === "POST" && path === "/api/agent") {
     if (!agent) return send(404, { error: "the agent is off" }, cors);
-    await act(env, k, agent, (await body(req)).action);
+    const { action, on } = await body(req);
+    // push: let the app message this agent (POST /api/notify); read: the user saw its messages.
+    if (action === "push" || action === "read") {
+      await put(env, "agents", k, action === "push" ? { ...agent, push: !!on } : { ...agent, unread: 0 });
+      return send(200, { ok: true }, cors);
+    }
+    await act(env, k, agent, action);
     return send(200, { ok: true }, cors);
   }
   return send(404, { error: "not found" }, cors);
