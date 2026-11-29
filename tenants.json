@@ -25,6 +25,7 @@
     "pushJwksUrl": "https://staging.minmax-page.pages.dev/.well-known/anymcp-push.json",
     "agentMessages": true,
     "messageWebhook": "https://staging.minmax-page.pages.dev/api/anymcp/message",
+    "agentHandlesMessages": false,
     "pushAuto": ["publish_page"],
     "confirm": ["publish_page", "change_link", "request_contact", "answer_request", "domain"],
     "model": "sonnet",

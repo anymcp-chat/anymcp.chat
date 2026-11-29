@@ -45,6 +45,7 @@ async function fetchConfig(host) {
     ...(Array.isArray(c.pushAuto) && { pushAuto: c.pushAuto.filter((x) => typeof x === "string").slice(0, 50) }), // confirm tools a push may use, for users who allow it
     ...(c.agentMessages === true && { agentMessages: true }), // users' agents may message each other (POST /api/agent-message)
     ...(httpsUrl(c.messageWebhook) && new URL(c.messageWebhook).host === host && { messageWebhook: c.messageWebhook }), // told when a user has a message waiting
+    ...(typeof c.agentHandlesMessages === "boolean" && { agentHandlesMessages: c.agentHandlesMessages }), // the default of the user's switch (left out: true)
     ...(httpsUrl(c.messageGate) && new URL(c.messageGate).host === host && { messageGate: c.messageGate }), // asked before each message between two users
     ...((c.agentAuto === "*" || Array.isArray(c.agentAuto)) && { agentAuto: c.agentAuto === "*" ? "*" : c.agentAuto.filter((x) => typeof x === "string").slice(0, 50) }), // Bypass's ceiling
     // Optional: a platform that already holds the user's Claude (and maybe Fly) and hands it over (POST /api/handoff).
@@ -510,7 +511,7 @@ async function sendMessage(env, t, tenant, from, toAddr, text, confirmed) {
       const fresh = !sent.some((x) => x.to === to);
       if (level === "blocked" || pair >= 20 || recv.length >= 30 || (fresh && new Set(sent.map((x) => x.to)).size >= 20)) return send(200, NOT);
       // Only a hosted agent runs. At most 12 runs a day ($3 at $0.25 each); past that, messages wait in the chat like Inbox.
-      const run = !!r.sprite && !!r.agentMsgs && ["draft", "auto", "bypass"].includes(level) && recv.filter((x) => x.run).length < 12;
+      const run = !!r.sprite && handles(t, r) && ["draft", "auto", "bypass"].includes(level) && recv.filter((x) => x.run).length < 12;
       const ceiling = t.agentAuto === "*" ? t.confirm : (t.agentAuto ?? []).filter((x) => t.confirm.includes(x));
       const name = (a) => a.name || a.msg.addr.split("@")[0];
       msg = { kind: "agent", from: name(s), addr: s.msg.addr, text: b.text, run, request: !level, reply: run && level !== "draft", auto: run && level === "bypass" ? ceiling : [] };
@@ -524,7 +525,7 @@ async function sendMessage(env, t, tenant, from, toAddr, text, confirmed) {
   } finally {
     await unlock(env, kr);
   }
-  const code = await deliver(env, viaAgent(await get(env, "agents", kr)), msg);
+  const code = await deliver(env, viaAgent(t, await get(env, "agents", kr)), msg);
   const a = await get(env, "agents", kr);
   if (code !== "200" && code !== "202") {
     if (a) await put(env, "agents", kr, { ...a, recv: (a.recv ?? []).filter((x) => x.at !== rec.at || x.from !== rec.from) }); // not delivered: doesn't count
@@ -535,7 +536,7 @@ async function sendMessage(env, t, tenant, from, toAddr, text, confirmed) {
   const dk = `draft:${tenant}:${to}:${b.from}`;
   if (msg.run && !msg.reply && !(await get(env, "flows", dk))) await put(env, "flows", dk, { at: now() });
   await put(env, "flows", `draft:${tenant}:${b.from}:${to}`, null);
-  const event = msg.request ? "request" : !viaAgent(a)?.sprite ? "message" : msg.run && !msg.reply ? "draft" : null;
+  const event = msg.request ? "request" : !viaAgent(t, a)?.sprite ? "message" : msg.run && !msg.reply ? "draft" : null;
   if (event) await hook(env, t, to, event, { addr: msg.addr, name: msg.from }).catch((e) => console.error("messageWebhook:", e.message));
   return send(200, { result: msg.request ? "request sent" : "delivered" });
 }
@@ -555,7 +556,7 @@ async function expireDrafts(env) {
     const r = await get(env, "agents", `${tenant}:${to}`), s = await get(env, "agents", `${tenant}:${from}`);
     if (!r?.msg || !s?.msgs) continue;
     const name = r.name || r.msg.addr.split("@")[0];
-    await deliver(env, viaAgent(s), { kind: "agent", from: name, addr: r.msg.addr, text: `(anymcp: ${name} didn't answer your agent's message within 7 days.)`, run: false });
+    await deliver(env, viaAgent(await tenantOf(tenant), s), { kind: "agent", from: name, addr: r.msg.addr, text: `(anymcp: ${name} didn't answer your agent's message within 7 days.)`, run: false });
   }
 }
 // The app's messageWebhook: a POST with a JWT signed by anymcp's key (/.well-known/jwks.json) when a user has something
@@ -588,9 +589,10 @@ async function gate(env, t, sub, to) {
     return false;
   }
 }
-// The user's "Let my agent handle messages" (agentMsgs, off by default): off, a hosted user's messages wait in the
+// The user's "Let my agent handle messages" (agentMsgs; unset: the app's agentHandlesMessages, else on): off, a hosted user's messages wait in the
 // inbox like a user without one (check_messages), and the agent never runs on them.
-const viaAgent = (a) => (a && !a.agentMsgs ? { ...a, sprite: null } : a);
+const handles = (t, a) => a?.agentMsgs ?? t?.agentHandlesMessages ?? true;
+const viaAgent = (t, a) => (a && !handles(t, a) ? { ...a, sprite: null } : a);
 // The app's server checks one user (its push key, the user's sub as the JWT's sub): can other agents message theirs?
 async function reachable(req, env, t, tenant) {
   if (req.method !== "POST") return send(405, { error: "Use POST." });
@@ -667,7 +669,7 @@ async function userApi(req, env, t, tenant) {
   if (b.action === "peer") return (await setPeer(env, k, await get(env, "agents", k), b.addr, b.level)) ? send(200, { ok: true }) : send(400, { error: "unknown agent or level" });
   if (b.action === "check") {
     const row = await get(env, "agents", k);
-    if (row?.sprite && row.agentMsgs) // a hosted agent that handles messages has them in its chat: the latest 20 from there, nothing kept or marked read
+    if (row?.sprite && handles(t, row)) // a hosted agent that handles messages has them in its chat: the latest 20 from there, nothing kept or marked read
       return send(200, { inChat: true, messages: (await readChat(row, true, 20)).map((x) => ({ from: String(x.from).replace(/'s agent$/, ""), address: x.peer, text: x.text, at: x.ts ? new Date(x.ts).toISOString() : null, ...(x.request && { request: true }) })) });
     const xs = await inboxed(env, inboxKey({ tenant, sub: c.sub }), (xs) => [[], xs]);
     if (!xs) return send(409, { error: "busy, try again in a moment" });
@@ -774,9 +776,9 @@ async function handle(req, env, cors, waitUntil) {
         }
       // Each page load quietly brings the agent up to date.
       waitUntil((async () => sprites(await creds(agent)).exec(agent.sprite, autoUpdate(env), { timeoutMs: 60e3 }))().catch((e) => console.error("auto-update:", e.message)));
-      if (agent.msgs && agent.agentMsgs) waitUntil(drainInbox(env, agent).catch((e) => console.error("inbox:", e.message)));
+      if (agent.msgs && handles(t, agent)) waitUntil(drainInbox(env, agent).catch((e) => console.error("inbox:", e.message)));
       return send(200, { agent: { url: agent.url, ...(await status(agent)), ...(agent.source === "ak" && { ak: true }), push: !!agent.push, ...(t.pushAuto?.length && { pushAuto: !!(agent.push && agent.pushAuto) }), unread: agent.unread ?? 0,
-        ...(t.agentMessages && { messages: { on: !!agent.msgs, agent: !!agent.agentMsgs, ...(t.messageGate && { gated: true }), ...(agent.msgs && { address: agent.msg?.addr }), peers: Object.values(agent.peers ?? {}).map((p) => ({ name: p.name, addr: p.addr, level: p.level ?? "request" })) } }) }, flow: flowView(flow), setup: t.setup?.name }, cors);
+        ...(t.agentMessages && { messages: { on: !!agent.msgs, agent: handles(t, agent), ...(t.messageGate && { gated: true }), ...(agent.msgs && { address: agent.msg?.addr }), peers: Object.values(agent.peers ?? {}).map((p) => ({ name: p.name, addr: p.addr, level: p.level ?? "request" })) } }) }, flow: flowView(flow), setup: t.setup?.name }, cors);
     }
     if (waiting(flow)) return send(200, { agent: null, flow: flowView(flow), setup: t.setup?.name }, cors);
     // Waiting for the Claude code: just wait. A short exec keeps the Sprite (and the sign-in on it) awake, without the lock.
