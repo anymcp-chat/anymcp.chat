@@ -11,6 +11,7 @@
 //   ALLOWED_ORIGINS   comma-separated origins allowed to call (the SaaS app)
 //   CONFIRM_TOOLS     comma-separated tool names that need the user's "Yes" first
 //   MODEL, INSTRUCTIONS, MAX_BUDGET_USD
+//   SECRETS           "1": the app takes keys through the bar's secret cards
 //   ANTHROPIC_BASE_URL, CLAUDE_CODE_OAUTH_TOKEN  Claude via the Sprites connector
 import http from "node:http";
 import { spawn } from "node:child_process";
@@ -70,6 +71,9 @@ const note = () =>
     E.INSTRUCTIONS || "",
     CONFIRM.length
       ? `Before calling ${CONFIRM.join(", ")}: say exactly what will happen and ask, ending with a fenced code block with info string \`options\` whose first line starts with "Yes, " (e.g. "Yes, publish it") and second line is "No". Those tools only work right after the user's message starts with "Yes".`
+      : "",
+    E.SECRETS === "1"
+      ? "Never ask the user to paste a token, key, password or code into the chat: ask for it with a secret card, a fenced code block whose info string is `secret NAME` or `secret NAME scope` (NAME like STRIPE_SECRET_KEY, scope optional) and whose one line is a short hint on where to get it. The user saves it from the card straight to the app; you never see it. When a tool says to paste a key on some page, use a card instead, with the NAME and scope the tool gives. After the user's \"NAME saved\" message, carry on: call the tool again, or say the key is saved under NAME. Never echo or guess a value. If the user pastes a secret into the chat anyway, don't repeat it: tell them it is now in the chat history and suggest rotating it."
       : "",
     "Your replies show in a small chat panel: keep them short, simple markdown, no tables.",
   ].filter(Boolean).join(" ");

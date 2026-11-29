@@ -41,6 +41,7 @@ async function fetchConfig(host) {
     maxBudgetUsd: String(Math.min(Math.max(Number(c.maxBudgetUsd) || 1, 0.1), 2)), // the user's own Claude pays
     instructions: str(c.instructions, 4000) ?? "",
     ...(httpsUrl(c.pushJwksUrl) && { pushJwksUrl: c.pushJwksUrl }), // the app's push key (POST /api/notify)
+    ...(c.secrets === true && { secrets: true }), // the agent asks for keys with secret cards (the page's anymcp.secret takes them)
     ...(Array.isArray(c.pushAuto) && { pushAuto: c.pushAuto.filter((x) => typeof x === "string").slice(0, 50) }), // confirm tools a push may use, for users who allow it
     // Optional: a platform that already holds the user's Claude (and maybe Fly) and hands it over (POST /api/handoff).
     ...(str(c.setup?.name, 40) && httpsUrl(c.setup.url) && { setup: { name: str(c.setup.name, 40), url: c.setup.url.split("#")[0] } }),
@@ -252,6 +253,7 @@ function runtimeEnv(flow, t) {
     MODEL: t.model ?? "",
     MAX_BUDGET_USD: t.maxBudgetUsd ?? "1",
     INSTRUCTIONS: t.instructions ?? "",
+    SECRETS: t.secrets ? "1" : "",
     ...claudeEnv(flow),
   };
 }
