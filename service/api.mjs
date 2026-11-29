@@ -44,6 +44,7 @@ async function fetchConfig(host) {
     ...(c.secrets === true && { secrets: true }), // the agent asks for keys with secret cards (the page's anymcp.secret takes them)
     ...(Array.isArray(c.pushAuto) && { pushAuto: c.pushAuto.filter((x) => typeof x === "string").slice(0, 50) }), // confirm tools a push may use, for users who allow it
     ...(c.agentMessages === true && { agentMessages: true }), // users' agents may message each other (POST /api/agent-message)
+    ...(httpsUrl(c.messageWebhook) && new URL(c.messageWebhook).host === host && { messageWebhook: c.messageWebhook }), // told when a user has a message waiting
     ...((c.agentAuto === "*" || Array.isArray(c.agentAuto)) && { agentAuto: c.agentAuto === "*" ? "*" : c.agentAuto.filter((x) => typeof x === "string").slice(0, 50) }), // Bypass's ceiling
     // Optional: a platform that already holds the user's Claude (and maybe Fly) and hands it over (POST /api/handoff).
     ...(str(c.setup?.name, 40) && httpsUrl(c.setup.url) && { setup: { name: str(c.setup.name, 40), url: c.setup.url.split("#")[0] } }),
@@ -532,6 +533,8 @@ async function sendMessage(env, t, tenant, from, toAddr, text, confirmed) {
   const dk = `draft:${tenant}:${to}:${b.from}`;
   if (msg.run && !msg.reply && !(await get(env, "flows", dk))) await put(env, "flows", dk, { at: now() });
   await put(env, "flows", `draft:${tenant}:${b.from}:${to}`, null);
+  const event = msg.request ? "request" : !a?.sprite ? "message" : msg.run && !msg.reply ? "draft" : null;
+  if (event) await hook(env, t, to, event, { addr: msg.addr, name: msg.from }).catch((e) => console.error("messageWebhook:", e.message));
   return send(200, { result: msg.request ? "request sent" : "delivered" });
 }
 // Drafts unanswered for 7 days: dropped, and the sender's chat says so. No scheduler on Pages: any request runs this
@@ -552,6 +555,23 @@ async function expireDrafts(env) {
     const name = r.name || r.msg.addr.split("@")[0];
     await deliver(env, s, { kind: "agent", from: name, addr: r.msg.addr, text: `(anymcp: ${name} didn't answer your agent's message within 7 days.)`, run: false });
   }
+}
+// The app's messageWebhook: a POST with a JWT signed by anymcp's key (/.well-known/jwks.json) when a user has something
+// waiting (request, message for a user without a hosted agent, draft), so the app can tell them. Never the text; one retry.
+let signKey;
+async function hook(env, t, sub, event, from) {
+  if (!t.messageWebhook || !env.SIGN_KEY) return;
+  const jwk = JSON.parse(env.SIGN_KEY), b64u = (x) => btoa(typeof x === "string" ? x : String.fromCharCode(...new Uint8Array(x))).replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
+  signKey ??= crypto.subtle.importKey("jwk", jwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
+  const iat = Math.floor(now() / 1000);
+  const data = `${b64u(JSON.stringify({ alg: "ES256", typ: "JWT", kid: jwk.kid }))}.${b64u(JSON.stringify({ iss: "https://anymcp.chat", aud: t.origins[0], sub, id: hex(16), event, from: from.addr, ...(from.name && { name: from.name }), iat, exp: iat + 600 }))}`;
+  const jwt = `${data}.${b64u(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, await signKey, new TextEncoder().encode(data)))}`;
+  for (let i = 0; i < 2; i++) {
+    try {
+      if ((await fetch(t.messageWebhook, { method: "POST", headers: { authorization: `Bearer ${jwt}` }, redirect: "manual", signal: AbortSignal.timeout(5000) })).ok) return;
+    } catch {}
+  }
+  console.error("messageWebhook: not delivered");
 }
 // The app's server checks one user (its push key, the user's sub as the JWT's sub): can other agents message theirs?
 async function reachable(req, env, t, tenant) {
