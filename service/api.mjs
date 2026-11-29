@@ -666,7 +666,8 @@ async function userApi(req, env, t, tenant) {
   const c = await pushClaims(req, t);
   if (!c?.sub) return send(401, { error: "unauthorized: sign a JWT with iss (your origin), aud, sub and exp within 10 minutes" });
   const b = await body(req);
-  if (!t.agentMessages && !(t.messageNudge && b.action === "agent")) return send(403, { error: "This app doesn't have agent messages on." });
+  // chat and tell are the user's own agent, for any app; the switch also for messageNudge; the rest is agent messages
+  if (!t.agentMessages && !["chat", "tell", ...(t.messageNudge ? ["agent"] : [])].includes(b.action)) return send(403, { error: "This app doesn't have agent messages on." });
   await init(env.DB);
   const k = `${tenant}:${c.sub}`;
   if (b.action === "send") return sendMessage(env, t, tenant, c.sub, b.to, b.text, true);
