@@ -87,6 +87,7 @@ function spawnLive(confirmed, push) {
     "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
     "--mcp-config", MCP_CFG, "--strict-mcp-config",
     "--tools", "", "--setting-sources", "",
+    "--settings", '{"cleanupPeriodDays":3650}', // the CLI deletes transcripts idle 30 days: keep the agent's memory of the chat
     "--allowedTools", `mcp__${MCP}__*`,
     ...((b) => (confirmed || !b.length ? [] : ["--disallowedTools", ...b.map((t) => `mcp__${MCP}__${t}`)]))(CONFIRM.filter((t) => !push?.auto.includes(t))),
     "--append-system-prompt", note(),
@@ -186,8 +187,8 @@ async function turn(text, images, send, push) {
   }
   let r = await runTurn(text, images, send, push);
   if (!r.result && !r.stopped && /No conversation found/i.test(r.err)) {
-    state.session = null; // the CLI lost the session: start a new one
-    r = await runTurn(text, images, send, push);
+    state.session = null; // the CLI lost the session: start a new one, with the recent chat for context
+    r = await runTurn(handoff(state.history.slice(0, -1)) + text, images, send, push);
   }
   if (cancelled) return { tools: r.tools, error: "Stopped." };
   if (r.stopped) return { tools: r.tools, error: r.stopped };
