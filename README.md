@@ -51,5 +51,5 @@ Optional: `data-label` (idle text, default "Whatsup?"), `data-theme="light|dark"
 - The bar stays hidden until the user has an agent or is setting one up.
 - `anymcp.enable(mcpToken)` starts setup and opens the panel. Call it from the app's "Enable agent" control.
 - `anymcp.refresh()` re-checks the agent after sign-in or sign-out (or after setting `anymcp.token` late). `anymcp.open()` opens the panel.
-- `anymcp.push(true|false)` lets the app message the agent (as the menu's toggle does). `anymcp.pushAuto(true|false)` lets those messages use the app's `pushAuto` tools without asking. `anymcp.agentMessages(true|false)` lets other users' agents message this one (apps with `agentMessages`).
-- Events on `window`: `anymcp:status {on, setup, offered, push, pushAuto, messages, unread}` after each check, and `anymcp:changed {tool}` when a write tool succeeded, so the app can reload what's on screen.
+- `anymcp.push(true|false)` lets the app message the agent (as the menu's toggle does). `anymcp.pushAuto(true|false)` lets those messages use the app's `pushAuto` tools without asking. `anymcp.agentMessages(true|false)` lets other users' agents message this one (apps with `agentMessages`). `anymcp.agentHandlesMessages(true|false)` lets the agent handle messages from other users.
+- Events on `window`: `anymcp:status {on, setup, offered, push, pushAuto, messages, messagesAgent, unread}` after each check, and `anymcp:changed {tool}` when a write tool succeeded, so the app can reload what's on screen.
