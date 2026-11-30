@@ -11,7 +11,7 @@ Everything is one Cloudflare Pages project (`wrangler.toml`): static files in `p
 - `public/runtime/server.mjs`: runs on the user's Sprite (each Sprite downloads it from here). A small HTTP + SSE server, with no dependencies, that drives `claude -p` with the MCP as its only tools. The env it needs is listed at the top of the file.
 - `public/runtime/jwt.mjs`: checks a SaaS session JWT against its JWKS with WebCrypto (shared by the runtime and the service).
 - `service/api.mjs` (served at `/api/*` by `functions/api/[[path]].js`): turns a user's agent on and off. Setup is a state machine in D1: each check-in from the bar advances it by one short step, and the slow parts (Claude's sign-in, the install) run in tmux on the user's Sprite. Rows are sealed with AES-256-GCM. `fly.mjs` and `claude.mjs` come from agent-keyboard-cloud.
-- `tenants.json`: hand-made tenants (MCP, JWKS, origins, confirm list, model, instructions). Any other tenant is a hostname: the service reads `https://<host>/.well-known/anymcp.json` (format in `public/skill.md`, the setup guide agents follow), and that tenant's only origin is `https://<host>`.
+- Tenants: each tenant is a hostname: the service reads `https://<host>/.well-known/anymcp.json` (format in `public/skill.md`, the setup guide agents follow), and that tenant's only origin is `https://<host>`.
 
 ## Deploy
 - D1 database bound as `DB` (its id in `wrangler.toml`; tables are created on first use).

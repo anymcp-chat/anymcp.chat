@@ -1,5 +1,5 @@
 // anymcp bar: the chat a SaaS embeds for its users. No dependencies, no build.
-//   <script src="https://anymcp.chat/bar.js" data-tenant="minmax" defer></script>
+//   <script src="https://anymcp.chat/bar.js" defer></script>   (the tenant is the page's hostname; data-tenant="<host>" to override)
 // Optional: data-label (idle text, default "Whatsup?"), data-theme="light|dark", data-accent="#hex" or "rainbow".
 // The host page hands it the user's session token (before or after this script loads):
 //   window.anymcp = { token: async () => jwt }   then anymcp.refresh() if set after load

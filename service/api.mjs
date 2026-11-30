@@ -8,7 +8,6 @@
 import { mint, pollClaim, register, sprites } from "./fly.mjs";
 import { WAIT, claudeConnection, claudeLoginStart, claudeLoginSubmit, claudeLoginUrl, claudeLoginWhy } from "./claude.mjs";
 import { verifier } from "../public/runtime/jwt.mjs";
-import TENANTS from "../tenants.json" with { type: "json" };
 
 const RUNTIME = ["server.mjs", "jwt.mjs", "agents.mjs"];
 const now = () => Date.now();
@@ -16,7 +15,7 @@ const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 const b64 = (s) => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
 const hex = (n) => [...crypto.getRandomValues(new Uint8Array(n))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
-// ---- tenants: tenants.json, else self-serve: the app's own https://<host>/.well-known/anymcp.json.
+// ---- tenants: self-serve, the app's own https://<host>/.well-known/anymcp.json.
 // Serving that file proves the app controls <host>, so the only origin it gets is https://<host>.
 const HOST = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const httpsUrl = (u) => typeof u === "string" && /^https:\/\/[^/]+/.test(u) && URL.canParse(u);
@@ -54,7 +53,6 @@ async function fetchConfig(host) {
   };
 }
 async function tenantOf(id) {
-  if (Object.hasOwn(TENANTS, id)) return TENANTS[id];
   if (!HOST.test(id ?? "")) return null;
   const hit = configs.get(id);
   if (hit && now() - hit.at < 300e3) return hit.t;
