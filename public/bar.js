@@ -970,7 +970,7 @@
     setDeadline();
     status();
     if (flow && flow.step !== "error") pollT = setTimeout(refresh, 3000);
-    if (agent && !had) (loaded = false), expanded && loadConversation();
+    if (agent && !had) (loaded = false), note(""), expanded && loadConversation(); // on again: drop the last Turn off's note
     if (!agent && !flow && !offering()) expanded = false;
     render();
   }
