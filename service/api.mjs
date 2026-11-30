@@ -465,7 +465,8 @@ async function notify(req, env, t, tenant) {
     return send(200, { delivered: true });
   }
   if (a) await put(env, "agents", k, { ...a, [field]: (a[field] ?? []).filter((x) => x.id !== c.id) }); // not delivered: doesn't count
-  return send(200, { skipped: code === "409" ? "busy" : "unreachable" });
+  if (code !== "409") console.error("notify unreachable:", tenant, code);
+  return send(200, code === "409" ? { skipped: "busy" } : { skipped: "unreachable", code }); // code: the runtime's HTTP status, "error" or "busy" (inbox)
 }
 
 // ---- users' agents messaging each other: POST /api/agent-message?tenant=<id>, from a runtime's agents.mjs ----
