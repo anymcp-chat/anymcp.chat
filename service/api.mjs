@@ -424,11 +424,19 @@ async function deliver(env, agent, msg) {
   const key = hex(16); // only this exec's curl knows it: the runtime's /push is on the Sprite's public URL
   const script = `umask 077 && mkdir -p ~/anymcp && printf %s ${shq(b64(JSON.stringify({ ...msg, key })))} | base64 -d > ~/anymcp/push.json && { (${autoUpdate(env)}) >/dev/null 2>&1; (${health}) >/dev/null; true; } && ` +
     `curl -s -o /dev/null -w '%{http_code}' -X POST --max-time 280 -H 'x-push-key: ${key}' localhost:8080/push`;
+  let api;
   try {
-    return (await sprites(await creds(agent)).exec(agent.sprite, script, { timeoutMs: 300e3 })).out.slice(-3);
+    api = sprites(await creds(agent));
+  } catch (e) {
+    console.error("deliver: fly:", e.message);
+    return "fly"; // no Fly sign-in: for agents set up through Agent Keyboard, its pull of the user's Fly sign-in failed
+  }
+  try {
+    return (await api.exec(agent.sprite, script, { timeoutMs: 300e3 })).out.slice(-3);
   } catch (e) {
     console.error("deliver:", e.message);
-    return e.name === "TimeoutError" ? "200" : "error"; // timed out mid-turn: it's in the chat
+    if (e.name === "TimeoutError") return "200"; // timed out mid-turn: it's in the chat
+    return /^exec on .* exited \d+/.test(e.message) ? "runtime" : "sprite"; // the runtime isn't answering on the Sprite, or the Sprites API failed
   }
 }
 async function notify(req, env, t, tenant) {
@@ -466,7 +474,7 @@ async function notify(req, env, t, tenant) {
   }
   if (a) await put(env, "agents", k, { ...a, [field]: (a[field] ?? []).filter((x) => x.id !== c.id) }); // not delivered: doesn't count
   if (code !== "409") console.error("notify unreachable:", tenant, code);
-  return send(200, code === "409" ? { skipped: "busy" } : { skipped: "unreachable", code }); // code: the runtime's HTTP status, "error" or "busy" (inbox)
+  return send(200, code === "409" ? { skipped: "busy" } : { skipped: "unreachable", code }); // code: the runtime's HTTP status, "fly", "sprite", "runtime" or "busy" (inbox)
 }
 
 // ---- users' agents messaging each other: POST /api/agent-message?tenant=<id>, from a runtime's agents.mjs ----
