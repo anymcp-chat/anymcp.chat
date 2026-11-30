@@ -374,7 +374,7 @@
       note(e.message, true);
     } finally {
       pendingAct = null;
-      setMenu(false);
+      if (!["push", "pushAuto", "messages", "agentMsgs", "peer"].includes(k)) setMenu(false); // toggles keep the menu open
       render();
     }
   }
