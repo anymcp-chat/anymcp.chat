@@ -303,9 +303,11 @@ async function act(env, k, agent, action) {
   try {
     s = sprites(await creds(agent));
   } catch (e) {
-    // Turning off without a Fly sign-in to be had (Fly or the setup provider says no): drop ours, so the user can set up again.
-    if (action === "delete" && (dead(e) || e.code === 409 || e.status === 404)) return put(env, "agents", k, null);
-    throw e;
+    if (action !== "delete") throw e;
+    // Turning off always works: without a Fly sign-in we drop ours anyway and name the Sprite, which may be left on the user's Fly.
+    console.error("turn off without Fly:", k, e.message);
+    await put(env, "agents", k, null);
+    return { left: agent.sprite };
   }
   if (action === "restart") await s.exec(agent.sprite, `sprite-env services restart anymcp && ${health}`, { timeoutMs: 90e3 });
   else if (action === "update") await s.exec(agent.sprite, `${download(env)} && sprite-env services restart anymcp && ${health}`, { timeoutMs: 90e3 });
@@ -961,8 +963,7 @@ async function handle(req, env, cors, waitUntil) {
       await put(env, "agents", k, action === "push" ? { ...agent, push: !!on, ...(!on && { pushAuto: false }) } : action === "pushAuto" ? { ...agent, pushAuto: !!on } : { ...agent, unread: 0 });
       return send(200, { ok: true }, cors);
     }
-    await act(env, k, agent, action);
-    return send(200, { ok: true }, cors);
+    return send(200, { ok: true, ...(await act(env, k, agent, action)) }, cors); // left: a Sprite turning off couldn't delete
   }
   return send(404, { error: "not found" }, cors);
 }

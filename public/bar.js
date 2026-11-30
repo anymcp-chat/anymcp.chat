@@ -6,7 +6,8 @@
 //   anymcp.enable(mcpToken)  start turning the agent on (opens the panel on the setup steps; straight to the app's setup provider if it declares one)
 //   anymcp.refresh()         re-check after sign-in or sign-out
 //   anymcp.open()
-//   anymcp.disable()        turn the agent off, as the menu's Turn off does (deletes its Sprite); resolves after the anymcp:status
+//   anymcp.disable()        turn the agent off, as the menu's Turn off does (deletes its Sprite); resolves after the anymcp:status, to
+//                           { left: "<sprite>" } when the Fly sign-in couldn't be had: off anyway, but that Sprite may be left on the user's Fly
 //   anymcp.push(true|false) let the app message the agent (POST /api/notify), as the menu's toggle does; off by default
 //   anymcp.pushAuto(true|false) let those messages use the app's pushAuto tools without asking (only while push is on; push off turns it off)
 //   anymcp.agentMessages(true|false) let other users' agents message this one (apps with agentMessages), as the menu's toggle does
@@ -429,12 +430,14 @@
     menuAct("off", disable);
   });
   async function disable() {
-    if (agent) await svc("/api/agent", { action: "delete" });
+    const r = agent && (await svc("/api/agent", { action: "delete" }));
     agent = null;
     (history = []), (start = 0);
     queue = [];
     expanded = false;
     await refresh();
+    if (r?.left) note(`Turned off, but its Sprite ${r.left} may still be on your Fly account: delete it there.`, true);
+    return r?.left ? { left: r.left } : {};
   }
 
   // ---- messages ----
