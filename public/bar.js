@@ -398,14 +398,14 @@
     await svc("/api/agent", { action: "push", on: !!v });
     agent.push = !!v;
     if (!v && "pushAuto" in agent) agent.pushAuto = false;
-    status();
+    status(), render();
   }
   on(items.pushAuto, "click", () => menuAct("pushAuto", () => pushAuto(!agent.pushAuto)));
   async function pushAuto(v) {
     if (!agent) throw new Error("Turn the agent on first.");
     await svc("/api/agent", { action: "pushAuto", on: !!v });
     agent.pushAuto = !!v;
-    status();
+    status(), render();
   }
   const PEER_LEVELS = [["blocked", "Blocked"], ["inbox", "Inbox only"], ["draft", "Drafts for my OK"], ["auto", "Auto-reply"], ["bypass", "Bypass"]];
   on(items.messages, "click", () => menuAct("messages", () => agentMessages(!agent.messages?.on)));
