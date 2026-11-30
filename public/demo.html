@@ -18,7 +18,7 @@ iframe{display:block;width:100%;height:640px;border:1px solid #e7e5e1;border-rad
 .cv.new{background:#fff3b0}
 .cv h2{font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:#55555e;margin:28px 0 8px}
 .cv ul{margin:0;padding-left:20px;color:#17171c}
-.empty{color:#8a8a93}
+.empty{color:#707070}
 </style>
 </head>
 <body>
@@ -30,7 +30,7 @@ if (location.search !== "?frame") {
   Object.assign(w.dataset, { site: "anymcp-chat", accent: "rainbow", summon: "signed-out" });
   document.body.append(w);
 } else {
-  document.body.innerHTML = '<div class="page"><h1>Maya Okafor</h1><p class="empty" id="empty">Nothing here yet.</p><div class="cv" id="cv" hidden><p>Lead engineer, Payments at Northwind. Lisbon, Portugal</p><p>I build payment systems people never have to think about. At Northwind I lead the team behind checkout and payouts in 30 countries.</p><h2>Experience</h2><ul><li>Lead engineer, Payments, Northwind, 2023 to now</li><li>Senior engineer, Checkout, Tidewater, 2019 to 2023</li><li>Engineer, Billing, Harbor Labs, 2016 to 2019</li></ul><h2>Skills</h2><p>TypeScript, Go, Postgres, Stripe, team leadership</p></div><p class="empty">Maya is made up.</p></div>';
+  document.body.innerHTML = '<main class="page"><h1>Maya Okafor</h1><p class="empty" id="empty">Nothing here yet.</p><div class="cv" id="cv" hidden><p>Lead engineer, Payments at Northwind. Lisbon, Portugal</p><p>I build payment systems people never have to think about. At Northwind I lead the team behind checkout and payouts in 30 countries.</p><h2>Experience</h2><ul><li>Lead engineer, Payments, Northwind, 2023 to now</li><li>Senior engineer, Checkout, Tidewater, 2019 to 2023</li><li>Engineer, Billing, Harbor Labs, 2016 to 2019</li></ul><h2>Skills</h2><p>TypeScript, Go, Postgres, Stripe, team leadership</p></div><p class="empty">Maya is made up.</p></main>';
   addEventListener("anymcp:changed", (e) => {
     const cv = document.getElementById("cv");
     cv.hidden = !e.detail.filled;

@@ -13,6 +13,9 @@ Everything is one Cloudflare Pages project (`wrangler.toml`): static files in `p
 - `service/api.mjs` (served at `/api/*` by `functions/api/[[path]].js`): turns a user's agent on and off. Setup is a state machine in D1: each check-in from the bar advances it by one short step, and the slow parts (Claude's sign-in, the install) run in tmux on the user's Sprite. Rows are sealed with AES-256-GCM. `fly.mjs` and `claude.mjs` come from agent-keyboard-cloud.
 - Tenants: each tenant is a hostname: the service reads `https://<host>/.well-known/anymcp.json` (format in `public/skill.md`, the setup guide agents follow), and that tenant's only origin is `https://<host>`.
 
+## Tests
+`cd e2e && npm install && npm test`: Playwright (Chromium) runs the landing page, the bar's scripted demo, `/demo` and the 404 page at phone (390×844) and desktop (1280×800) sizes, serving `public/` locally. Each test runs axe-core; serious or critical violations fail the final "accessibility" test, and every violation is listed. `SHOTS=<dir>` also saves a screenshot per test. Nothing in `e2e/` ships with the site.
+
 ## Deploy
 - D1 database bound as `DB` (its id in `wrangler.toml`; tables are created on first use).
 - Secret `CLOUD_KEY`: 64 hex chars (`openssl rand -hex 32`). Losing it orphans every stored agent.
