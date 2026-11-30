@@ -45,6 +45,10 @@ fs.writeFileSync(MCP_CFG, JSON.stringify({ mcpServers: { [MCP]: { type: "http", 
 let state = { session: null, history: [] };
 try { state = JSON.parse(fs.readFileSync(STATE, "utf8")); } catch {}
 const save = () => fs.writeFileSync(STATE, JSON.stringify(state));
+// The user's attached photos, kept 30 days so the chat shows them after a reload (as Agent Keyboard keeps them).
+const PHOTOS = path.join(HOME, "photos");
+fs.mkdirSync(PHOTOS, { recursive: true });
+for (const f of fs.readdirSync(PHOTOS)) try { if (Date.now() - fs.statSync(path.join(PHOTOS, f)).mtimeMs > 30 * 864e5) fs.rmSync(path.join(PHOTOS, f)); } catch {}
 
 // ---- MCP tools: which ones write (anything not marked readOnlyHint) ----
 const readOnly = new Set();
@@ -301,6 +305,13 @@ http
     if (req.method === "OPTIONS") return res.writeHead(204).end();
     const url = new URL(req.url, "http://x");
     if (url.pathname === "/health") return json(res, 200, { ok: true, busy: busy() });
+    // A photo: open, gated only by its unguessable name (an <img> can't send the token), as Agent Keyboard's assets.
+    const photo = req.method === "GET" && /^\/photos\/([a-f0-9-]{36}\.(jpg|png|gif|webp))$/.exec(url.pathname);
+    if (photo) {
+      let b;
+      try { b = fs.readFileSync(path.join(PHOTOS, photo[1])); } catch { return json(res, 404, { error: "not found" }); }
+      return res.writeHead(200, { "content-type": `image/${photo[2] === "jpg" ? "jpeg" : photo[2]}`, "cache-control": "public, max-age=300", "access-control-allow-origin": "*" }).end(b);
+    }
     // An app's message (POST /api/notify on the service): only the service can write INBOX, and its one-time key must
     // match, so a caller from outside can't take the turn's SSE. The service's exec keeps the Sprite awake until it ends.
     if (req.method === "POST" && url.pathname === "/push") {
@@ -367,8 +378,13 @@ http
           .map((i) => ({ type: i.type, data: i.data, ...(i.type.startsWith("image/") ? {} : { name: String(i.name || "attachment").slice(0, 200) }) }));
         if (!text && !images.length) return json(res, 400, { error: "empty message" });
         if (busy()) return json(res, 409, { error: "busy" });
-        const n = images.filter((i) => i.type.startsWith("image/")).length;
-        state.history.push({ role: "user", text, ...(n ? { photos: n } : {}), ...(images.length > n ? { files: images.length - n } : {}), ts: Date.now() });
+        const thumbs = images.filter((i) => i.type.startsWith("image/")).map((i) => {
+          const name = `${crypto.randomUUID()}.${i.type.slice(6).replace("jpeg", "jpg")}`;
+          fs.writeFileSync(path.join(PHOTOS, name), Buffer.from(i.data, "base64"));
+          return `/photos/${name}`;
+        });
+        const n = thumbs.length;
+        state.history.push({ role: "user", text, ...(n ? { photos: n, thumbs } : {}), ...(images.length > n ? { files: images.length - n } : {}), ts: Date.now() });
         save();
         startJob(seen(text), images).catch((e) => console.error("turn:", e));
         return attach(res);
