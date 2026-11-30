@@ -407,7 +407,7 @@ async function accept(env, k, flow, agent, t) {
 // kind: "message" (apps with messageNudge): a pointer to a message the app holds, so the agent drafts a reply. Only to users with
 // "Let my agent handle messages from other users" on; at most 20 a day, apart from news; never the app's pushAuto tools.
 // kind: "reply" (apps with pushReplies): the answer to something the user asked for in chat (a feedback reply, a setup's
-// result). Delivered with push off, apart from news's limits; at most 100 a day; never the app's pushAuto tools.
+// result). Delivered with push off, apart from news's limits; at most 20 a day; never the app's pushAuto tools.
 const PUSH_AUD = "https://anymcp.chat";
 const DAY = 864e5;
 // The app's server, by its push key: the JWT's claims, or null.
@@ -451,7 +451,7 @@ async function notify(req, env, t, tenant) {
     if (!(reply || (nudge ? handles(t, agent) : agent.push))) return send(200, { skipped: "off" });
     const p = (agent[field] ?? []).filter((x) => now() - x.at < (nudge || reply ? DAY : 30 * DAY));
     if (p.some((x) => x.id === c.id)) return send(200, { delivered: true, duplicate: true });
-    if (nudge || reply ? p.length >= (reply ? 100 : 20) : p.some((x) => now() - x.at < DAY) || p.length >= 4) return send(200, { skipped: "limit" });
+    if (nudge || reply ? p.length >= 20 : p.some((x) => now() - x.at < DAY) || p.length >= 4) return send(200, { skipped: "limit" });
     await put(env, "agents", k, Object.assign(agent, { [field]: [...p, { id: c.id, at: now() }] })); // before the turn: a retry meanwhile is a duplicate
   } finally {
     await unlock(env, k);
