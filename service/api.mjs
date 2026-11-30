@@ -140,7 +140,7 @@ async function pull(fly, data = {}) {
   const r = await fetch(fly.url, { method: "POST", headers: { authorization: `Bearer ${fly.key}`, "content-type": "application/json" }, body: JSON.stringify(data), signal: AbortSignal.timeout(10e3) });
   const d = await r.json().catch(() => ({}));
   if (r.status === 409) throw Object.assign(new Error("Your Fly sign-in on Agent Keyboard expired. Reconnect Fly there, then try again."), { code: 409, reconnect: httpsUrl(d.reconnect) ? d.reconnect : null });
-  if (!r.ok || typeof d.identity_assertion !== "string") throw new Error(`Agent Keyboard didn't give the Fly sign-in (${r.status}${d.error ? ` ${d.error}` : ""}).`);
+  if (!r.ok || typeof d.identity_assertion !== "string") throw Object.assign(new Error(`Agent Keyboard didn't give the Fly sign-in (${r.status}${d.error ? ` ${d.error}` : ""}).`), { status: r.status });
   pulled.set(fly.key, d.identity_assertion);
   return d.identity_assertion;
 }
@@ -299,7 +299,14 @@ function install(env, vars) {
 }
 
 async function act(env, k, agent, action) {
-  const s = sprites(await creds(agent));
+  let s;
+  try {
+    s = sprites(await creds(agent));
+  } catch (e) {
+    // Turning off without a Fly sign-in to be had (Fly or the setup provider says no): drop ours, so the user can set up again.
+    if (action === "delete" && (dead(e) || e.code === 409 || e.status === 404)) return put(env, "agents", k, null);
+    throw e;
+  }
   if (action === "restart") await s.exec(agent.sprite, `sprite-env services restart anymcp && ${health}`, { timeoutMs: 90e3 });
   else if (action === "update") await s.exec(agent.sprite, `${download(env)} && sprite-env services restart anymcp && ${health}`, { timeoutMs: 90e3 });
   else if (action === "delete") {
