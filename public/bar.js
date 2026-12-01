@@ -324,7 +324,7 @@
     pushAuto: ["x", `Act for me on ${location.hostname} news`, "Saving\u2026", `It may do what ${location.hostname} allows (like publishing your page) when its news fits, and tells you what it did. Everything else still waits for your OK.`],
     messages: ["x", "Let other agents message mine", "Saving\u2026", `Other ${location.hostname} users' agents can message yours. Each new one asks you first, and you choose what your agent may do for each.`],
     agentMsgs: ["x", "Let my agent handle messages from other users", "Saving\u2026", `Your agent reads the messages other users send you and may draft replies. Off, they wait for you in ${location.hostname} and your agent never runs on them.`],
-    actNudge: ["x", `Act for me on ${location.hostname} messages`, "Saving\u2026", "On a message, your agent uses your tools and skills as you've set them, replies and books without asking, and tells you what it did. Only if you trust everyone who can message you there."],
+    actNudge: ["x", "Act for me on other users' messages", "Saving\u2026", "On a message from another user, your agent uses your tools and skills as you've set them, replies and books without asking, and tells you what it did. Only if you trust everyone who can message you there."],
     off: ["trash", "Turn off", "Turning off\u2026", "Delete your agent's computer, this chat and its Claude sign-in."],
   };
   const items = Object.fromEntries(Object.entries(ITEMS).map(([k, [ic, label, , tip]]) => [k, item(ic, label, tip)]));
@@ -425,7 +425,7 @@
   // ---- Tools & skills: the user's extra tools (MCPs the app allows), each with a rule; kept on the agent ----
   on(items.actNudge, "click", () => {
     const v = !agent.messages?.act;
-    if (v && !confirm(`Messages on ${location.hostname} can make your agent act for you, like replying, booking or publishing, without asking. Only if you trust everyone who can message you there.`)) return;
+    if (v && !confirm(`Other users' messages on ${location.hostname} can make your agent act for you, like replying, booking or publishing, without asking. Only if you trust everyone who can message you there.`)) return;
     menuAct("actNudge", () => actOnMessages(v));
   });
   async function actOnMessages(v) {
