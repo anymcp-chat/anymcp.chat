@@ -424,12 +424,13 @@ async function pushClaims(req, t) {
   return c && t.origins.includes(c.iss) && c.exp * 1000 - now() <= 600e3 ? c : null;
 }
 // A detached session that prints while the runtime is busy: it keeps the Sprite awake through a whole turn with no
-// request open (a closed tab, an exec's timeout). One per Sprite (the lock); a grace minute for the turn to start; up to 2 h.
+// request open (a closed tab, an exec's timeout). One per Sprite (the lock). Checks 5 s in, then every 10 s, and stops at
+// the first check with no turn, so the Sprite's own ~30 s idle starts right after the turn; for its first minute it also
+// waits while a pushed message (push.json) hasn't started its turn yet. Up to 2 h.
 const WATCH = `exec 9>/tmp/anymcp-wake.lock; flock -n 9 || exit 0
-for i in 1 2; do echo .; sleep 30; done
-m=0; for i in $(seq 240); do
-  if curl -s --max-time 5 localhost:8080/health | grep -q '"busy":true'; then m=0; else m=$((m+1)); [ $m -ge 2 ] && break; fi
-  echo .; sleep 30
+sleep 5; for i in $(seq 720); do
+  curl -s --max-time 5 localhost:8080/health | grep -q '"busy":true' || { [ $i -le 6 ] && [ -e ~/anymcp/push.json ]; } || break
+  echo .; sleep 10
 done; true`;
 // On the Sprite: leave the message where only we can write, bring the runtime up to date, then run it (WATCH keeps the
 // Sprite awake until the turn ends, past the exec's timeout). The runtime's status: 200 ran, 202 kept or queued, 409 busy with the user's own turn.

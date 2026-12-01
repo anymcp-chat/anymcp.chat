@@ -1191,7 +1191,6 @@
     render();
     let end = null;
     try {
-      awake();
       const r = await call(agent.url, "/messages", { method: "POST", body: JSON.stringify({ text, images }) });
       if (r.status === 409) {
         history.pop();
@@ -1201,6 +1200,7 @@
         return void loadConversation();
       }
       if (!r.ok) await json(r);
+      awake(); // the turn is running now: the watcher's first check sees it
       job.phase = "streaming";
       render();
       end = await consume(r);
