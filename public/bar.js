@@ -407,7 +407,7 @@
     settingsBtn.classList.toggle("on", menuOpen);
     settingsBtn.replaceChildren(icon(menuOpen ? "x" : "settings")), settingsBtn.setAttribute("aria-label", menuOpen ? "Close settings" : "Settings");
     show(collapseBtn, !menuOpen); // the menu fills the panel: its one way out is the X
-    if (menuOpen) paintMenu();
+    if (menuOpen) paintMenu(), loadTools().then(() => menuOpen && !toolsOpen && !permsOpen && paintMenu(), () => {}); // the agent may have added a tool in chat
   }
   async function menuAct(k, fn) {
     if (pendingAct) return;
