@@ -321,7 +321,7 @@
     tools: ["wrench", "Tools & skills", "Loading\u2026", "Connect tools like your calendar, and choose what each may do without asking."],
     bypass: ["x", "Bypass permissions", "Saving\u2026", "Your agent does what would wait for your OK without asking, in your own chats. Tools you set to always ask or block still do. Never for messages from the app or other agents."],
     push: ["x", `Let ${location.hostname} message my agent`, "Saving\u2026", `${location.hostname} can send your agent news about the app, at most once a day. The agent may prepare drafts, but changes nothing public without your OK.`],
-    pushAuto: ["x", `Let my agent act on ${location.hostname} news without asking`, "Saving\u2026", `It may do what ${location.hostname} allows (like publishing your page) when its news fits, and tells you what it did. Everything else still waits for your OK.`],
+    pushAuto: ["x", `Act for me on ${location.hostname} news`, "Saving\u2026", `It may do what ${location.hostname} allows (like publishing your page) when its news fits, and tells you what it did. Everything else still waits for your OK.`],
     messages: ["x", "Let other agents message mine", "Saving\u2026", `Other ${location.hostname} users' agents can message yours. Each new one asks you first, and you choose what your agent may do for each.`],
     agentMsgs: ["x", "Let my agent handle messages from other users", "Saving\u2026", `Your agent reads the messages other users send you and may draft replies. Off, they wait for you in ${location.hostname} and your agent never runs on them.`],
     actNudge: ["x", `Act for me on ${location.hostname} messages`, "Saving\u2026", "On a message, your agent uses your tools and skills as you've set them, replies and books without asking, and tells you what it did. Only if you trust everyone who can message you there."],
@@ -334,6 +334,12 @@
   menu.append(menuId, ...Object.values(items), toolsView);
   items.agentMsgs.after(peersBox);
   items.tools.before(rules[0]), items.off.before(rules[1]);
+  // Group labels, by who starts the turn: shown while any of their switches is
+  const heads = [["Your chats", ["bypass"]], [`News from ${location.hostname}`, ["push", "pushAuto"]], ["Messages from other users", ["messages", "agentMsgs", "actNudge"]]].map(([t, ks]) => {
+    const h = l("div", "ak-tools-h ak-menu-h", (e) => (e.textContent = t));
+    items[ks[0]].before(h);
+    return [h, ks];
+  });
   show(menu, false);
   const scroller = l("div", "ak-ov-scroll"), list = l("div", "ak-ov-list"), foot = l("div", "ak-ov-foot");
   scroller.append(l("div", "ak-ov-sentinel"), list);
@@ -361,6 +367,7 @@
       b.append(pendingAct === k ? l("div", "ak-spin ak-menu-spin") : icon(check && v ? "check" : ic, 16), l("span", "", (s) => (s.textContent = pendingAct === k ? busyLabel : k === "off" && offArmed ? "Tap again to turn off" : k === "tools" ? `${label} (${(tools?.mcps.length ?? 0) + (tools?.skills.length ?? 0)})` : label)));
       b.disabled = pendingAct !== null || (k === "stop" && !busy);
     }
+    for (const [h, ks] of heads) show(h, !toolsOpen && ks.some((k) => items[k].style.display !== "none"));
     menuId.textContent = agent ? `Your agent \u00b7 ${agent.status}${tools?.bypass ? " \u00b7 Bypass on" : ""}` : "";
     clear(peersBox);
     if (agent?.messages?.on)
