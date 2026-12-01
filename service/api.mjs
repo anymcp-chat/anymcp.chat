@@ -43,6 +43,7 @@ async function fetchConfig(host) {
     ...(c.secrets === true && { secrets: true }), // the agent asks for keys with secret cards (the page's anymcp.secret takes them)
     ...(Array.isArray(c.pushAuto) && { pushAuto: c.pushAuto.filter((x) => typeof x === "string").slice(0, 50) }), // confirm tools a push may use, for users who allow it
     ...(c.agentMessages === true && { agentMessages: true }), // users' agents may message each other (POST /api/agent-message)
+    builtinTools: Array.isArray(c.builtinTools) ? ["WebSearch", "WebFetch"].filter((x) => c.builtinTools.includes(x)) : [], // read-only built-ins only
     ...(c.pushReplies === true && { pushReplies: true }), // replies to the user's own asks (POST /api/notify, kind "reply")
     ...(c.messageNudge === true && { messageNudge: true }), // the app carries messages itself and wakes the agent for each (POST /api/notify, kind "message")
     ...(httpsUrl(c.messageWebhook) && new URL(c.messageWebhook).host === host && { messageWebhook: c.messageWebhook }), // told when a user has a message waiting
@@ -258,6 +259,7 @@ function runtimeEnv(flow, t) {
     MAX_BUDGET_USD: t.maxBudgetUsd ?? "1",
     INSTRUCTIONS: t.instructions ?? "",
     SECRETS: t.secrets ? "1" : "",
+    BUILTIN_TOOLS: t.builtinTools.join(","),
     ...claudeEnv(flow),
   };
 }
@@ -270,8 +272,10 @@ const claudeEnv = (a) =>
 // Download the runtime from PUBLIC_URL (else the deploy serving this request) and (re)start the service on the Sprite.
 const base = (env) => env.PUBLIC_URL.replace(/\/$/, "");
 const download = (env) => RUNTIME.map((f) => `curl -fsSL ${shq(`${base(env)}/runtime/${f}`)} -o ~/anymcp/app/${f}`).join(" && ");
-// Swap in a newer runtime when one is published, unless a turn is running.
-const autoUpdate = (env) =>
+// Swap in a newer runtime when one is published (or the app's builtinTools changed), unless a turn is running.
+const autoUpdate = (env, t) => (!t ? "" :
+  `{ grep -qxF ${shq(`BUILTIN_TOOLS=${shq(t.builtinTools.join(","))}`)} ~/anymcp.env || ${t.builtinTools.length ? "" : "! grep -q '^BUILTIN_TOOLS=.*[a-zA-Z]' ~/anymcp.env || "}{ curl -sf localhost:8080/health | grep -q '"busy":false' && ` +
+  `{ grep -v '^BUILTIN_TOOLS=' ~/anymcp.env; echo ${shq(`BUILTIN_TOOLS=${shq(t.builtinTools.join(","))}`)}; } > ~/anymcp.env.new && mv ~/anymcp.env.new ~/anymcp.env && sprite-env services restart anymcp; }; true; } && `) +
   `mkdir -p ~/anymcp/app/new && cd ~/anymcp/app && ${download(env).replaceAll("/app/", "/app/new/")} && ` +
   `{ ${RUNTIME.map((f) => `cmp -s new/${f} ${f}`).join(" && ")} || { curl -sf localhost:8080/health | grep -q '"busy":false' && mv new/* . && sprite-env services restart anymcp; }; }`;
 const health = `for _ in $(seq 30); do curl -sf localhost:8080/health >/dev/null && exit 0; sleep 2; done; echo "the agent did not come up" >&2; exit 1`;
@@ -802,7 +806,7 @@ async function handle(req, env, cors, waitUntil) {
           await unlock(env, k);
         }
       // Each page load quietly brings the agent up to date.
-      waitUntil((async () => sprites(await creds(agent)).exec(agent.sprite, autoUpdate(env), { timeoutMs: 60e3 }))().catch((e) => console.error("auto-update:", e.message)));
+      waitUntil((async () => sprites(await creds(agent)).exec(agent.sprite, autoUpdate(env, t), { timeoutMs: 60e3 }))().catch((e) => console.error("auto-update:", e.message)));
       if (agent.msgs && handles(t, agent)) waitUntil(drainInbox(env, agent).catch((e) => console.error("inbox:", e.message)));
       return send(200, { agent: { url: agent.url, ...(await status(agent)), ...(agent.source === "ak" && { ak: true }), push: !!agent.push, ...(t.pushAuto?.length && { pushAuto: !!(agent.push && agent.pushAuto) }), unread: agent.unread ?? 0,
         ...(t.agentMessages && { messages: { on: !!agent.msgs, agent: handles(t, agent), ...(t.messageGate && { gated: true }), ...(agent.msgs && { address: agent.msg?.addr }), peers: Object.values(agent.peers ?? {}).map((p) => ({ name: p.name, addr: p.addr, level: p.level ?? "request" })) } }),
