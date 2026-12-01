@@ -359,7 +359,6 @@ function plan(confirmed, push) {
     ...xs.flatMap(([n, m, free]) => (free ? [`mcp__${n}__*`] : [...(m.reads ?? []), ...(m.writes ?? []).filter((t) => confirmed.includes(t))].map((t) => `mcp__${n}__${t}`))),
     ...((b) => (b.length ? ["--disallowedTools", ...b] : []))([
       ...(!push && X.bypass ? [] : CONFIRM.filter((t) => !push?.auto.includes(t) && !confirmed.includes(t)).map((t) => `mcp__${MCP}__${t}`)),
-      ...xs.flatMap(([n, m, free]) => (free ? [] : (m.writes ?? []).filter((t) => !confirmed.includes(t)).map((t) => `mcp__${n}__${t}`))),
       ...(fetchOk && !fetchFree ? ["WebFetch"] : []),
       ...(push?.replyTo && !push.auto.includes("reply") ? ["mcp__anymcp__reply"] : []), // Draft: the reply waits for the user's Yes
       ...(push && local ? ["mcp__anymcp__message_agent"] : []), // a turn started by a message (an app's or an agent's) can only reply
