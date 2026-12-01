@@ -26,7 +26,7 @@ async function call(name, a) {
     const r = await fetch(E.SETTINGS_URL, { method: "POST", headers: { "content-type": "application/json", "x-settings-key": E.SETTINGS_KEY }, body: JSON.stringify(a), signal: AbortSignal.timeout(60e3) });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d.error || "Couldn't change that.");
-    return d.authUrl ? `Show the user this link to sign in, as a markdown link: ${d.authUrl}` : JSON.stringify({ bypass: d.bypass, tools: d.mcps, skills: d.skills?.map(({ text, ...k }) => k), schedules: d.schedules });
+    return d.authUrl ? `Show the user this link to sign in, as a markdown link: ${d.authUrl}. Its tools load from their next message after they sign in (not in this one, and no new chat needed): tell them so.` : JSON.stringify({ bypass: d.bypass, tools: d.mcps, skills: d.skills?.map(({ text, ...k }) => k), schedules: d.schedules });
   }
   if (name === "reply" && replied) throw new Error("You already replied to this message.");
   const r = await fetch(cfg.api, {
