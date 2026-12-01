@@ -44,7 +44,7 @@
   let agent = null, flow = null, mcpToken = null, deadline = 0, DEMO = script.dataset.demo != null, demoRun = 0, coveredBy = null; // coveredBy: another bar whose full-screen sheet is open
   let history = [], start = 0, loaded = false, busy = false, queue = [], connErr = "";
   let job = { phase: "idle" }; // sending | streaming {startedAt, line, lineState, text, parts} | done {summary} | error {message}
-  let expanded = false, voice = "idle", menuOpen = false, pendingAct = null, offArmed = false, toolsOpen = false, connecting = null, tools = null, justAdded = "";
+  let expanded = false, voice = "idle", menuOpen = false, pendingAct = null, offArmed = false, toolsOpen = false, permsOpen = false, connecting = null, tools = null, justAdded = "";
   let pollT = 0, convT = 0, doneT = 0;
   let setupName = null, provWin = null; // the app's setup provider (its anymcp.json `setup`), if any; the tab opened for it in the tap
   let signedIn = false, known = false, offerText = null, offerErr = "", offerT = 0; // invite mode
@@ -74,6 +74,7 @@
     retry: '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>', // rotate-cw
     restart: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>', // rotate-ccw
     x: '<path d="M18 6 6 18M6 6l12 12"/>',
+    shield: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
     wrench: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z"/>',
     "chevron-left": '<path d="m15 18-6-6 6-6"/>',
     settings: '<path d="M14 17H5M19 7h-9"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/>', // settings-2
@@ -319,6 +320,7 @@
     refresh: ["retry", "Refresh", "Refreshing\u2026", "Reconnect to your agent and any active run."],
     update: ["arrow-up", "Update", "Updating\u2026", "Install the latest version of your agent."],
     tools: ["wrench", "Tools & skills", "Loading\u2026", "Connect tools like your calendar, choose what each may do without asking, and see your schedules."],
+    perms: ["shield", "Permissions", "", "Choose what your agent may do without asking you, and who may message it."],
     bypass: ["x", "Bypass permissions", "Saving\u2026", "Your agent does what would wait for your OK without asking, in your own chats. Tools you set to always ask or block still do. Never for messages from the app or other agents."],
     push: ["x", `Let ${location.hostname} message my agent`, "Saving\u2026", `${location.hostname} can send your agent news about the app, at most once a day. The agent may prepare drafts, but changes nothing public without your OK.`],
     pushAuto: ["x", `Act for me on ${location.hostname} news`, "Saving\u2026", `It may do what ${location.hostname} allows (like publishing your page) when its news fits, and tells you what it did. Everything else still waits for your OK.`],
@@ -335,6 +337,7 @@
   items.agentMsgs.after(peersBox);
   items.tools.before(rules[0]), items.off.before(rules[1]);
   // Group labels, by who starts the turn: shown while any of their switches is
+  const PERMS = ["bypass", "push", "pushAuto", "messages", "agentMsgs", "actNudge"]; // the Permissions view's switches
   const heads = [["Your chats", ["bypass"]], [`News from ${location.hostname}`, ["push", "pushAuto"]], ["Messages from other users", ["messages", "agentMsgs", "actNudge"]]].map(([t, ks]) => {
     const h = l("div", "ak-tools-h ak-menu-h", (e) => (e.textContent = t));
     items[ks[0]].before(h);
@@ -349,8 +352,9 @@
   show(overlay, false);
 
   function paintMenu() {
-    show(menuId, !toolsOpen), show(peersBox, !toolsOpen), rules.forEach((r) => show(r, !toolsOpen)), show(toolsView, toolsOpen);
+    show(menuId, !toolsOpen && !permsOpen), show(peersBox, permsOpen), rules.forEach((r) => show(r, !toolsOpen && !permsOpen)), show(toolsView, toolsOpen);
     if (toolsOpen) paintTools();
+    const avail = {}; // each item's own rule, before the view hides the other view's items
     for (const [k, b] of Object.entries(items)) {
       const [ic, label, busyLabel] = ITEMS[k];
       clear(b);
@@ -364,11 +368,14 @@
       if (k === "bypass") b.style.display = tools ? "" : "none";
       if (k === "actNudge") b.style.display = agent?.messages?.nudge && agent.messages.agent ? "" : "none"; // the app's message nudges, handled by the agent
       if (k === "tools") b.style.display = tools && (tools.allow === "*" || tools.allow.length || tools.mcps.length || tools.skills.length || tools.schedules?.length) ? "" : "none";
-      if (toolsOpen) b.style.display = "none";
-      b.append(pendingAct === k ? l("div", "ak-spin ak-menu-spin") : icon(check && v ? "check" : ic, 16), l("span", "", (s) => (s.textContent = pendingAct === k ? busyLabel : k === "off" && offArmed ? "Tap again to turn off" : k === "tools" ? `${label} (${(tools?.mcps.length ?? 0) + (tools?.skills.length ?? 0)})` : label)));
+      avail[k] = b.style.display !== "none";
+      if (toolsOpen || (k !== "perms" && permsOpen !== PERMS.includes(k))) b.style.display = "none"; // each view shows only its own items
+      b.append(pendingAct === k ? l("div", "ak-spin ak-menu-spin") : icon(check && v ? "check" : ic, 16), l("span", "", (s) => (s.textContent = pendingAct === k ? busyLabel : k === "off" && offArmed ? "Tap again to turn off" : k === "tools" ? `${label} (${(tools?.mcps.length ?? 0) + (tools?.skills.length ?? 0)})` : k === "perms" && !permsOpen && tools?.bypass ? `${label} \u00b7 Bypass on` : label)));
       b.disabled = pendingAct !== null || (k === "stop" && !busy);
     }
-    for (const [h, ks] of heads) show(h, !toolsOpen && ks.some((k) => items[k].style.display !== "none"));
+    for (const [h, ks] of heads) show(h, permsOpen && ks.some((k) => avail[k]));
+    if (!toolsOpen) items.perms.style.display = PERMS.some((k) => avail[k]) ? "" : "none"; // only with a switch to show
+    if (permsOpen) clear(items.perms), items.perms.append(icon("chevron-left", 16), l("span", "", (x) => (x.textContent = "Permissions"))); // its Back
     menuId.textContent = agent ? `Your agent \u00b7 ${agent.status}${tools?.bypass ? " \u00b7 Bypass on" : ""}` : "";
     clear(peersBox);
     if (agent?.messages?.on)
@@ -388,7 +395,7 @@
   function setMenu(v) {
     if (pendingAct && !v) return;
     menuOpen = v && !!agent;
-    offArmed = toolsOpen = false;
+    offArmed = toolsOpen = permsOpen = false;
     connecting = null;
     show(menu, menuOpen);
     settingsBtn.classList.toggle("on", menuOpen);
@@ -412,6 +419,7 @@
   }
   on(settingsBtn, "click", (e) => (e.stopPropagation(), setMenu(!menuOpen)));
   on(overlay, "click", (e) => menuOpen && !e.composedPath().some((n) => n === menu || n === settingsBtn) && setMenu(false));
+  on(items.perms, "click", () => ((permsOpen = !permsOpen), paintMenu()));
   on(items.stop, "click", () => menuAct("stop", () => call(agent.url, "/cancel", { method: "POST" })));
   on(items.restart, "click", () =>
     menuAct("restart", async () => {
