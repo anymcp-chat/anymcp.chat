@@ -415,14 +415,15 @@
     if (pendingAct) return;
     pendingAct = k;
     menuErr.textContent = "";
+    const stays = ["push", "pushAuto", "messages", "agentMsgs", "peer", "tools", "tool", "bypass", "actNudge"].includes(k); // toggles and the Tools view keep the menu open
     paintMenu();
     try {
       await fn();
     } catch (e) {
-      note(e.message, true), (menuErr.textContent = e.message);
+      stays && menuOpen ? (menuErr.textContent = e.message) : note(e.message, true); // in the menu it came from, or under the composer once it's closed
     } finally {
       pendingAct = null;
-      if (!["push", "pushAuto", "messages", "agentMsgs", "peer", "tools", "tool", "bypass", "actNudge"].includes(k)) setMenu(false); // toggles and the Tools view keep the menu open
+      if (!stays) setMenu(false);
       render();
     }
   }
