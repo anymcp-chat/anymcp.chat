@@ -4,7 +4,8 @@
 // (Claude's sign-in, the install) run in tmux on the user's Sprite and leave a file we check.
 // Rows are sealed with AES-256-GCM (they hold the user's Fly assertion and MCP token).
 //
-// Bindings: DB (D1). Secrets/vars: CLOUD_KEY (64 hex chars), PUBLIC_URL (https://anymcp.chat; defaults to the request's origin).
+// Bindings: DB (D1). Secrets/vars: CLOUD_KEY (64 hex chars), PUBLIC_URL (https://anymcp.chat; defaults to the request's origin),
+// TICK_SECRET (the anymcp-tick Worker's key to POST /api/tick; without it, no scheduled runs).
 import { mint, pollClaim, register, sprites } from "./fly.mjs";
 import { WAIT, claudeConnection, claudeLoginStart, claudeLoginSubmit, claudeLoginUrl, claudeLoginWhy } from "./claude.mjs";
 import { verifier } from "../public/runtime/jwt.mjs";
@@ -43,6 +44,7 @@ async function fetchConfig(host) {
     ...(c.secrets === true && { secrets: true }), // the agent asks for keys with secret cards (the page's anymcp.secret takes them)
     ...(Array.isArray(c.pushAuto) && { pushAuto: c.pushAuto.filter((x) => typeof x === "string").slice(0, 50) }), // confirm tools a push may use, for users who allow it
     ...(c.agentMessages === true && { agentMessages: true }), // users' agents may message each other (POST /api/agent-message)
+    ...(c.schedules === false && { schedules: false }), // no scheduled runs (they call the app's MCP with nobody watching)
     ...(c.pushReplies === true && { pushReplies: true }), // replies to the user's own asks (POST /api/notify, kind "reply")
     ...(c.messageNudge === true && { messageNudge: true }), // the app carries messages itself and wakes the agent for each (POST /api/notify, kind "message")
     ...(httpsUrl(c.messageWebhook) && new URL(c.messageWebhook).host === host && { messageWebhook: c.messageWebhook }), // told when a user has a message waiting
@@ -77,6 +79,8 @@ const init = (DB) =>
     DB.prepare("CREATE TABLE IF NOT EXISTS agents (key TEXT PRIMARY KEY, data TEXT NOT NULL)"),
     DB.prepare("CREATE TABLE IF NOT EXISTS flows (key TEXT PRIMARY KEY, data TEXT NOT NULL, lock INTEGER NOT NULL DEFAULT 0)"),
     DB.prepare("CREATE TABLE IF NOT EXISTS hits (ip TEXT NOT NULL, at INTEGER NOT NULL)"),
+    DB.prepare("CREATE TABLE IF NOT EXISTS due (key TEXT PRIMARY KEY, at INTEGER NOT NULL)"), // each agent's next scheduled run
+    DB.prepare("CREATE INDEX IF NOT EXISTS due_at ON due (at)"), // the tick reads only what's due, soonest first
   ]).catch((e) => ((ready = null), Promise.reject(e))));
 
 let aes = null;
@@ -275,8 +279,9 @@ const base = (env) => env.PUBLIC_URL.replace(/\/$/, "");
 const download = (env) => RUNTIME.map((f) => `curl -fsSL ${shq(`${base(env)}/runtime/${f}`)} -o ~/anymcp/app/${f}`).join(" && ");
 // Swap in a newer runtime when one is published, unless a turn is running. With the tenant: also the app's tools limit
 // and the Sprite's own URL (the extra tools' sign-in comes back to it), read by the runtime on each turn.
-const autoUpdate = (env, t, agent) =>
-  (t ? `mkdir -p ~/anymcp && printf %s ${shq(b64(JSON.stringify({ allow: t.tools ?? [], self: agent.url })))} | base64 -d > ~/anymcp/tools.json && ` : "") +
+// due: where the runtime reports its next scheduled run (POST /api/due, with this agent's key).
+const autoUpdate = (env, t, agent, due) =>
+  (t ? `mkdir -p ~/anymcp && printf %s ${shq(b64(JSON.stringify({ allow: t.tools ?? [], self: agent.url, ...(t.schedules === false ? { schedules: false } : due && { due }) })))} | base64 -d > ~/anymcp/tools.json && ` : "") +
   `mkdir -p ~/anymcp/app/new && cd ~/anymcp/app && ${download(env).replaceAll("/app/", "/app/new/")} && ` +
   `{ ${RUNTIME.map((f) => `cmp -s new/${f} ${f}`).join(" && ")} || { curl -sf localhost:8080/health | grep -q '"busy":false' && mv new/* . && sprite-env services restart anymcp; }; }`;
 const health = `for _ in $(seq 30); do curl -sf localhost:8080/health >/dev/null && exit 0; sleep 2; done; echo "the agent did not come up" >&2; exit 1`;
@@ -302,6 +307,7 @@ function install(env, vars) {
 }
 
 async function act(env, k, agent, action) {
+  if (action === "delete") await env.DB.prepare("DELETE FROM due WHERE key = ?").bind(k).run(); // its schedules go with its Sprite
   let s;
   try {
     s = sprites(await creds(agent));
@@ -429,11 +435,12 @@ async function pushClaims(req, t) {
   return c && t.origins.includes(c.iss) && c.exp * 1000 - now() <= 600e3 ? c : null;
 }
 // A detached session that prints while the runtime is busy: it keeps the Sprite awake through a whole turn with no
-// request open (a closed tab, an exec's timeout). One per Sprite (the lock). Checks 5 s in, then every 10 s, and stops at
+// request open (a closed tab, an exec's timeout). One per Sprite (the lock). Prints at once (a silent session lets a Sprite
+// pause right after waking, as Agent Keyboard Cloud found), checks 5 s in, then every 10 s, and stops at
 // the first check with no turn, so the Sprite's own ~30 s idle starts right after the turn; for its first minute it also
 // waits while a pushed message (push.json) hasn't started its turn yet. Up to 2 h.
 const WATCH = `exec 9>/tmp/anymcp-wake.lock; flock -n 9 || exit 0
-sleep 5; for i in $(seq 720); do
+echo .; sleep 5; for i in $(seq 720); do
   curl -s --max-time 5 localhost:8080/health | grep -q '"busy":true' || { [ $i -le 6 ] && [ -e ~/anymcp/push.json ]; } || break
   echo .; sleep 10
 done; true`;
@@ -499,6 +506,41 @@ async function notify(req, env, t, tenant) {
   if (a) await put(env, "agents", k, { ...a, [field]: (a[field] ?? []).filter((x) => x.id !== c.id) }); // not delivered: doesn't count
   if (code !== "409") console.error("notify unreachable:", tenant, code);
   return send(200, code === "409" ? { skipped: "busy" } : { skipped: "unreachable", code }); // code: the runtime's HTTP status, "fly", "sprite", "runtime" or "busy" (inbox)
+}
+
+// ---- Scheduled runs: the runtime reports its next one (POST /api/due), the anymcp-tick Worker wakes what's due ----
+// The prompts and times stay on the Sprite; here only each agent's next time. Its key: an HMAC of its row key, so nothing to store.
+const dueKey = async (env, k) =>
+  hex0(await crypto.subtle.sign("HMAC", await crypto.subtle.importKey("raw", new TextEncoder().encode(env.TICK_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]), new TextEncoder().encode(`due:${k}`)));
+const hex0 = (b) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
+async function due(req, env, tenant) {
+  if (req.method !== "POST") return send(405, { error: "Use POST." });
+  const b = await body(req), k = `${tenant}:${b.sub}`;
+  if (!env.TICK_SECRET || typeof b.sub !== "string" || typeof b.key !== "string" || b.key !== (await dueKey(env, k))) return send(401, { error: "unauthorized" });
+  await init(env.DB);
+  if (!Number.isFinite(b.at)) await env.DB.prepare("DELETE FROM due WHERE key = ?").bind(k).run();
+  else await env.DB.prepare("INSERT INTO due (key, at) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET at = excluded.at").bind(k, Math.max(b.at, now())).run();
+  return send(200, { ok: true });
+}
+// Every 5 minutes. Each due agent is pushed an hour ahead first (so an overlapping tick skips it, and an unreachable one is
+// tried again then); the runtime runs what's due, skips what's over 15 min late, and reports its real next time.
+// Up to 10 a request (its subrequest limit): the Worker asks again while a full 10 came back.
+async function tick(req, env) {
+  if (req.method !== "POST") return send(405, { error: "Use POST." });
+  const a = new TextEncoder().encode(req.headers.get("authorization") ?? ""), b = new TextEncoder().encode(`Bearer ${env.TICK_SECRET}`);
+  if (!env.TICK_SECRET || a.length !== b.length || !crypto.subtle.timingSafeEqual(a, b)) return send(401, { error: "unauthorized" });
+  await init(env.DB);
+  const { results } = await env.DB.prepare("SELECT key FROM due WHERE at <= ? ORDER BY at LIMIT 10").bind(now()).all();
+  const out = await Promise.all(results.map(async ({ key: k }) => {
+    await env.DB.prepare("UPDATE due SET at = ? WHERE key = ?").bind(now() + 3600e3, k).run();
+    const tenant = k.slice(0, k.indexOf(":")), t = await tenantOf(tenant), agent = await get(env, "agents", k);
+    if (!t || t.schedules === false || !agent?.sprite) return void (await env.DB.prepare("DELETE FROM due WHERE key = ?").bind(k).run());
+    const code = await deliver(env, agent, { kind: "schedule" });
+    if (code === "202") { const a = await get(env, "agents", k); if (a) await put(env, "agents", k, { ...a, unread: (a.unread ?? 0) + 1 }); }
+    else if (code !== "204") console.error("tick unreachable:", tenant, code);
+    return code;
+  }));
+  return send(200, { due: results.length, ran: out.filter((c) => c === "202").length });
 }
 
 // ---- users' agents messaging each other: POST /api/agent-message?tenant=<id>, from a runtime's agents.mjs ----
@@ -783,6 +825,7 @@ async function handle(req, env, cors, waitUntil) {
     Object.assign(cors, { "access-control-allow-origin": origin, vary: "origin", "access-control-allow-headers": "authorization, content-type", "access-control-allow-methods": "GET, POST" });
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
   if (u.pathname === "/api/notify") return notify(req, env, t, tenant);
+  if (u.pathname === "/api/due") return due(req, env, tenant);
   if (u.pathname === "/api/agent-message") return agentMessage(req, env, t, tenant);
   if (u.pathname === "/api/agent-message/reachable") return reachable(req, env, t, tenant);
   if (u.pathname === "/api/agent-message/user") return userApi(req, env, t, tenant);
@@ -819,7 +862,7 @@ async function handle(req, env, cors, waitUntil) {
           await unlock(env, k);
         }
       // Each page load quietly brings the agent up to date.
-      waitUntil((async () => sprites(await creds(agent)).exec(agent.sprite, autoUpdate(env, t, agent), { timeoutMs: 60e3 }))().catch((e) => console.error("auto-update:", e.message)));
+      waitUntil((async () => sprites(await creds(agent)).exec(agent.sprite, autoUpdate(env, t, agent, env.TICK_SECRET && { api: `${base(env)}/api/due?tenant=${encodeURIComponent(tenant)}`, key: await dueKey(env, k) }), { timeoutMs: 60e3 }))().catch((e) => console.error("auto-update:", e.message)));
       if (agent.msgs && handles(t, agent)) waitUntil(drainInbox(env, agent).catch((e) => console.error("inbox:", e.message)));
       return send(200, { agent: { url: agent.url, ...(await status(agent)), ...(agent.source === "ak" && { ak: true }), push: !!agent.push, ...(t.pushAuto?.length && { pushAuto: !!(agent.push && agent.pushAuto) }), unread: agent.unread ?? 0,
         ...(t.agentMessages && { messages: { on: !!agent.msgs, agent: handles(t, agent), ...(t.messageGate && { gated: true }), ...(agent.msgs && { address: agent.msg?.addr }), peers: Object.values(agent.peers ?? {}).map((p) => ({ name: p.name, addr: p.addr, level: p.level ?? "request" })) } }),
@@ -992,6 +1035,7 @@ export async function onRequest({ request, env, waitUntil }) {
   env = { ...env, PUBLIC_URL: env.PUBLIC_URL || new URL(request.url).origin };
   const cors = {};
   try {
+    if (new URL(request.url).pathname === "/api/tick") return await tick(request, env);
     if (new URL(request.url).pathname === "/api/handoff") return request.method === "POST" ? await handoff(request, env) : send(405, { error: "Use POST." });
     return await handle(request, env, cors, waitUntil);
   } catch (e) {
