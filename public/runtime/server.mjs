@@ -188,6 +188,7 @@ const toolsInfo = () => ({
   mcps: Object.entries(X.mcps).map(([name, m]) => ({ name, title: m.title, url: m.url, rule: m.rule, ...(m.auth?.dead && { signIn: true }) })),
   skills: Object.entries(X.skills).map(([name, k]) => ({ name, description: k.description, url: k.url, on: !!k.on, text: k.text })),
   schedulesOk: appTools().schedules !== false,
+  ...(appTools().schedules !== false && { schedulesHow: "You can add one yourself: settings schedule_add {prompt, hours: [0-23], minute?, days?: [0-6], tz?}, after the user's Yes." }),
   schedules: (state.schedules ?? []).map(({ id, prompt, days, hours, minute, tz, paused, next }) => ({ id, prompt, days, hours, minute, tz, paused: !!paused, next })),
 });
 // One change to the user's tools, from the bar (the user's own tap) or the agent's settings tool (ask: a loosening change
