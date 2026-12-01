@@ -1010,6 +1010,8 @@
   }
   const svc = async (path, data) =>
     json(await call(SERVICE, `${path}?tenant=${encodeURIComponent(TENANT)}`, data ? { method: "POST", body: JSON.stringify(data) } : {}));
+  // Keeps the Sprite awake through the turn even if this tab closes (not waited for).
+  const awake = () => DEMO || svc("/api/agent", { action: "awake" }).catch(() => {});
 
   async function refresh() {
     clearTimeout(pollT);
@@ -1161,6 +1163,7 @@
     busy = true;
     job = { phase: "streaming", startedAt: Date.now(), line: "", text: "", parts: [], tools: [] };
     render();
+    awake();
     const end = await call(agent.url, "/stream").then((r) => (r.ok ? consume(r) : null)).catch(() => null);
     if (!end) {
       job.resync = true; // the turn ended between the two calls, or the stream dropped: check again soon
@@ -1188,6 +1191,7 @@
     render();
     let end = null;
     try {
+      awake();
       const r = await call(agent.url, "/messages", { method: "POST", body: JSON.stringify({ text, images }) });
       if (r.status === 409) {
         history.pop();

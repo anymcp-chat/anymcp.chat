@@ -78,6 +78,24 @@ export function sprites({ sprites_api, sprites_token }) {
     connections: () => call("GET", "/oauth/connections").then((d) => d.connections ?? d.data ?? d),
     removeConnection: (id) => call("DELETE", `/oauth/connections/${id}`),
     setPolicy: (id, namePrefix) => call("PUT", `/oauth/connections/${id}`, { access_policy: { name_prefix: namePrefix } }),
+    /** Start `bash -c script` as a detached session that runs on after we disconnect (up to maxRun); resolves once it exists.
+     * A session printing output keeps the Sprite awake with no request open. Cloudflare's fetch Upgrade, as its WebSocket can't set headers. */
+    async detach(name, script, { maxRun = "3h" } = {}) {
+      const q = new URLSearchParams([["cmd", "bash"], ["cmd", "-c"], ["cmd", script], ["max_run_after_disconnect", maxRun]]);
+      const res = await fetch(`${sprites_api}/sprites/${name}/exec?${q}`, { headers: { Upgrade: "websocket", Authorization: `Bearer ${sprites_token}` } });
+      const ws = res.webSocket;
+      if (!ws) await json(res, `sprites detach ${name}`).then(() => Promise.reject(new Error(`sprites detach ${name}: no WebSocket (${res.status})`)));
+      ws.accept();
+      try {
+        await new Promise((ok, no) => {
+          const t = setTimeout(() => no(new Error(`sprites detach ${name}: no session_info in 60 s`)), 60e3);
+          ws.addEventListener("message", (e) => typeof e.data === "string" && e.data.includes("session_info") && (clearTimeout(t), ok()));
+          ws.addEventListener("close", () => (clearTimeout(t), no(new Error(`sprites detach ${name}: closed before session_info`))));
+        });
+      } finally {
+        try { ws.close(1000); } catch {}
+      }
+    },
     /** Run `bash -lc script` on the Sprite. Returns { out, code }; throws on a non-zero exit. */
     async exec(name, script, { timeoutMs = 15 * 60_000 } = {}) {
       const q = new URLSearchParams([["cmd", "bash"], ["cmd", "-lc"], ["cmd", script]]);

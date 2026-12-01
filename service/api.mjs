@@ -423,8 +423,16 @@ async function pushClaims(req, t) {
   const c = await verifiers.get(t.pushJwksUrl)((req.headers.get("authorization") ?? "").replace(/^Bearer /i, ""));
   return c && t.origins.includes(c.iss) && c.exp * 1000 - now() <= 600e3 ? c : null;
 }
-// On the Sprite: leave the message where only we can write, bring the runtime up to date, then run it (the exec keeps the
-// Sprite awake until the turn ends). The runtime's status: 200 ran, 202 kept or queued, 409 busy with the user's own turn.
+// A detached session that prints while the runtime is busy: it keeps the Sprite awake through a whole turn with no
+// request open (a closed tab, an exec's timeout). One per Sprite (the lock); a grace minute for the turn to start; up to 2 h.
+const WATCH = `exec 9>/tmp/anymcp-wake.lock; flock -n 9 || exit 0
+for i in 1 2; do echo .; sleep 30; done
+m=0; for i in $(seq 240); do
+  if curl -s --max-time 5 localhost:8080/health | grep -q '"busy":true'; then m=0; else m=$((m+1)); [ $m -ge 2 ] && break; fi
+  echo .; sleep 30
+done; true`;
+// On the Sprite: leave the message where only we can write, bring the runtime up to date, then run it (WATCH keeps the
+// Sprite awake until the turn ends, past the exec's timeout). The runtime's status: 200 ran, 202 kept or queued, 409 busy with the user's own turn.
 async function deliver(env, agent, msg) {
   if (!agent.sprite) // no hosted agent (phase 1b): kept for the app's check_messages, at most 100
     return (await inboxed(env, inboxKey(agent), (xs) => xs.length < 100 ? [[...xs, { at: now(), from: msg.from, addr: msg.addr, text: msg.text, ...(msg.request && { request: true }) }], "202"] : [xs, "full"])) ?? "busy";
@@ -438,6 +446,7 @@ async function deliver(env, agent, msg) {
     console.error("deliver: fly:", e.message);
     return "fly"; // no Fly sign-in: for agents set up through Agent Keyboard, its pull of the user's Fly sign-in failed
   }
+  await api.detach(agent.sprite, WATCH).catch((e) => console.error("deliver: watch:", e.message));
   try {
     return (await api.exec(agent.sprite, script, { timeoutMs: 300e3 })).out.slice(-3);
   } catch (e) {
@@ -952,6 +961,8 @@ async function handle(req, env, cors, waitUntil) {
       await put(env, "agents", k, await setMessages(env, t, tenant, agent, !!on, claims));
       return send(200, { ok: true }, cors);
     }
+    // awake: the bar sends a message (or re-attaches to a turn): keep the Sprite up until the turn ends, even if the tab closes.
+    if (action === "awake") return (await sprites(await creds(agent)).detach(agent.sprite, WATCH), send(200, { ok: true }, cors));
     if (action === "agent") return (await setAgentMsgs(env, k, !!on), send(200, { ok: true }, cors));
     if (action === "peer") {
       return (await setPeer(env, k, agent, bodyOf.addr, bodyOf.level)) ? send(200, { ok: true }, cors) : send(400, { error: "unknown agent or level" }, cors);
