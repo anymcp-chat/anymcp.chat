@@ -446,7 +446,7 @@ async function deliver(env, agent, msg) {
     console.error("deliver: fly:", e.message);
     return "fly"; // no Fly sign-in: for agents set up through Agent Keyboard, its pull of the user's Fly sign-in failed
   }
-  await api.detach(agent.sprite, WATCH).catch((e) => console.error("deliver: watch:", e.message));
+  if (msg.run !== false) await api.detach(agent.sprite, WATCH).catch((e) => console.error("deliver: watch:", e.message)); // run: false only files it
   try {
     return (await api.exec(agent.sprite, script, { timeoutMs: 300e3 })).out.slice(-3);
   } catch (e) {
