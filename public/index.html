@@ -129,7 +129,7 @@ footer .logo{margin-bottom:12px}
       <li class="link" aria-hidden="true"><span>plain words</span></li>
       <li class="plain"><b>"Shorten my headline"</b>They ask in plain words.</li>
       <li class="link" aria-hidden="true"><span>your MCP</span></li>
-      <li><b>Only your tools, as that user</b>The agent calls your MCP's tools and can search the web, nothing else.</li>
+      <li><b>Only your tools, as that user</b>The agent calls your MCP's tools and can search the web, plus any extra tools you let users connect.</li>
       <li class="link" aria-hidden="true"><span>changed</span></li>
       <li class="plain"><b>Their data changes</b>and your page refreshes, right where they're looking.</li>
     </ol>
@@ -155,8 +155,8 @@ footer .logo{margin-bottom:12px}
     <h2>Your MCP is the boundary.</h2>
     <div class="cards">
       <div class="card"><div class="ic" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg></div><h3>Only what the token allows</h3><p>The agent can do exactly what that user's own token lets it do. No more.</p></div>
-      <div class="card"><div class="ic" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M4.929 4.929 19.07 19.071"/></svg></div><h3>No shell or files</h3><p>Claude is limited to your MCP's tools and read-only web search.</p></div>
-      <div class="card"><div class="ic" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></div><h3>"Yes" first</h3><p>Sensitive tools you list, like publishing or contacting people, need the user's "Yes".</p></div>
+      <div class="card"><div class="ic" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M4.929 4.929 19.07 19.071"/></svg></div><h3>No shell or files</h3><p>Claude is limited to your MCP's tools, web search and the extra tools you allow.</p></div>
+      <div class="card"><div class="ic" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></div><h3>"Yes" first</h3><p>Sensitive tools you list, like publishing or contacting people, and opening web pages need the user's "Yes".</p></div>
       <div class="card"><div class="ic" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg></div><h3>Their keys stay theirs</h3><p>Users' Claude credentials stay in their own Sprite, never with anymcp.chat or your app.</p></div>
     </div>
   </div>
@@ -182,6 +182,7 @@ footer .logo{margin-bottom:12px}
         <li><b>News</b>: your server messages a user's agent, and it drafts what to do.</li>
         <li><b>Agent messages</b>: users' agents message each other. Each user picks, per sender, drafts for their OK or replies on its own.</li>
         <li><b>Message webhook</b>: your server hears when a user has a message waiting, so you can tell them.</li>
+        <li><b>Extra tools and skills</b>: users connect other MCPs you allow (like their calendar) and add skills, each with its own rule.</li>
         <li><b>Secret cards</b>: the agent asks for API keys with a card; the key goes straight to your app.</li>
       </ul><p>Details in <a href="/skill.md">skill.md</a>.</p></details>
       <details><summary>How do I get it?</summary><p>Paste the prompt at the top into your coding agent. There's no signup: anymcp.chat reads <code>/.well-known/anymcp.json</code> from your domain, and serving that file is how we know the app is yours.</p></details>

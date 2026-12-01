@@ -47,6 +47,9 @@ async function fetchConfig(host) {
     ...(c.messageNudge === true && { messageNudge: true }), // the app carries messages itself and wakes the agent for each (POST /api/notify, kind "message")
     ...(httpsUrl(c.messageWebhook) && new URL(c.messageWebhook).host === host && { messageWebhook: c.messageWebhook }), // told when a user has a message waiting
     ...(httpsUrl(c.messageGate) && new URL(c.messageGate).host === host && { messageGate: c.messageGate }), // asked before each message between two users
+    // Extra tools and skills users may add (the limit): [{name, url, preinstalled} | {skill, name, preinstalled} | {custom: true}], or "*" for any.
+    ...(c.tools?.allow === "*" ? { tools: "*" } : Array.isArray(c.tools?.allow) && { tools: c.tools.allow.slice(0, 30).map((e) =>
+      e?.custom === true ? { custom: true } : httpsUrl(e?.skill) ? { skill: e.skill, name: str(e.name, 40) ?? "", ...(e.preinstalled === true && { preinstalled: true }) } : httpsUrl(e?.url) ? { name: str(e.name, 40) ?? "", url: e.url, ...(e.preinstalled === true && { preinstalled: true }) } : null).filter(Boolean) }),
     ...((c.agentAuto === "*" || Array.isArray(c.agentAuto)) && { agentAuto: c.agentAuto === "*" ? "*" : c.agentAuto.filter((x) => typeof x === "string").slice(0, 50) }), // Bypass's ceiling
     // Optional: a platform that already holds the user's Claude (and maybe Fly) and hands it over (POST /api/handoff).
     ...(str(c.setup?.name, 40) && httpsUrl(c.setup.url) && { setup: { name: str(c.setup.name, 40), url: c.setup.url.split("#")[0] } }),
@@ -270,8 +273,10 @@ const claudeEnv = (a) =>
 // Download the runtime from PUBLIC_URL (else the deploy serving this request) and (re)start the service on the Sprite.
 const base = (env) => env.PUBLIC_URL.replace(/\/$/, "");
 const download = (env) => RUNTIME.map((f) => `curl -fsSL ${shq(`${base(env)}/runtime/${f}`)} -o ~/anymcp/app/${f}`).join(" && ");
-// Swap in a newer runtime when one is published, unless a turn is running.
-const autoUpdate = (env) =>
+// Swap in a newer runtime when one is published, unless a turn is running. With the tenant: also the app's tools limit
+// and the Sprite's own URL (the extra tools' sign-in comes back to it), read by the runtime on each turn.
+const autoUpdate = (env, t, agent) =>
+  (t ? `mkdir -p ~/anymcp && printf %s ${shq(b64(JSON.stringify({ allow: t.tools ?? [], self: agent.url })))} | base64 -d > ~/anymcp/tools.json && ` : "") +
   `mkdir -p ~/anymcp/app/new && cd ~/anymcp/app && ${download(env).replaceAll("/app/", "/app/new/")} && ` +
   `{ ${RUNTIME.map((f) => `cmp -s new/${f} ${f}`).join(" && ")} || { curl -sf localhost:8080/health | grep -q '"busy":false' && mv new/* . && sprite-env services restart anymcp; }; }`;
 const health = `for _ in $(seq 30); do curl -sf localhost:8080/health >/dev/null && exit 0; sleep 2; done; echo "the agent did not come up" >&2; exit 1`;
@@ -482,8 +487,10 @@ async function notify(req, env, t, tenant) {
     await unlock(env, k);
   }
   // pushAuto: only the app's listed confirm tools, only if this user allowed it (read now, so the app can take one back at once).
-  const auto = agent.pushAuto && !nudge && !reply ? (t.pushAuto ?? []).filter((x) => t.confirm.includes(x)) : [];
-  const code = await deliver(env, agent, { from: new URL(c.iss).host, text: c.text, auto });
+  // A nudge with Act for me on: the user's own rules for their tools, and the app's confirm tools within agentAuto.
+  const act = nudge && !!agent.actNudge;
+  const auto = act ? (t.agentAuto === "*" ? t.confirm : (t.agentAuto ?? []).filter((x) => t.confirm.includes(x))) : agent.pushAuto && !nudge && !reply ? (t.pushAuto ?? []).filter((x) => t.confirm.includes(x)) : [];
+  const code = await deliver(env, agent, { from: new URL(c.iss).host, text: c.text, auto, ...(act && { act }) });
   const a = await get(env, "agents", k);
   if (code === "200") {
     if (a) await put(env, "agents", k, { ...a, unread: (a.unread ?? 0) + 1 });
@@ -548,7 +555,7 @@ async function sendMessage(env, t, tenant, from, toAddr, text, confirmed) {
       const run = !!r.sprite && handles(t, r) && ["draft", "auto", "bypass"].includes(level) && recv.filter((x) => x.run).length < 12;
       const ceiling = t.agentAuto === "*" ? t.confirm : (t.agentAuto ?? []).filter((x) => t.confirm.includes(x));
       const name = (a) => a.name || a.msg.addr.split("@")[0];
-      msg = { kind: "agent", from: name(s), addr: s.msg.addr, text: b.text, run, request: !level, reply: run && level !== "draft", auto: run && level === "bypass" ? ceiling : [] };
+      msg = { kind: "agent", from: name(s), addr: s.msg.addr, text: b.text, run, request: !level, reply: run && level !== "draft", auto: run && level === "bypass" ? ceiling : [], act: run && level === "bypass" }; // bypass = Act for me
       rec = { at: now(), from: b.from, run };
       // Counted before delivering (a retry meanwhile counts); the sender's agent may hear back from the recipient's.
       await put(env, "agents", kr, { ...r, recv: [...recv, rec], peers: { ...r.peers, [b.from]: { name: name(s), addr: s.msg.addr, level } } });
@@ -812,11 +819,11 @@ async function handle(req, env, cors, waitUntil) {
           await unlock(env, k);
         }
       // Each page load quietly brings the agent up to date.
-      waitUntil((async () => sprites(await creds(agent)).exec(agent.sprite, autoUpdate(env), { timeoutMs: 60e3 }))().catch((e) => console.error("auto-update:", e.message)));
+      waitUntil((async () => sprites(await creds(agent)).exec(agent.sprite, autoUpdate(env, t, agent), { timeoutMs: 60e3 }))().catch((e) => console.error("auto-update:", e.message)));
       if (agent.msgs && handles(t, agent)) waitUntil(drainInbox(env, agent).catch((e) => console.error("inbox:", e.message)));
       return send(200, { agent: { url: agent.url, ...(await status(agent)), ...(agent.source === "ak" && { ak: true }), push: !!agent.push, ...(t.pushAuto?.length && { pushAuto: !!(agent.push && agent.pushAuto) }), unread: agent.unread ?? 0,
         ...(t.agentMessages && { messages: { on: !!agent.msgs, agent: handles(t, agent), ...(t.messageGate && { gated: true }), ...(agent.msgs && { address: agent.msg?.addr }), peers: Object.values(agent.peers ?? {}).map((p) => ({ name: p.name, addr: p.addr, level: p.level ?? "request" })) } }),
-        ...(!t.agentMessages && t.messageNudge && { messages: { on: false, nudge: true, agent: handles(t, agent) } }) }, flow: flowView(flow), setup: t.setup?.name }, cors);
+        ...(!t.agentMessages && t.messageNudge && { messages: { on: false, nudge: true, agent: handles(t, agent), act: !!agent.actNudge } }) }, flow: flowView(flow), setup: t.setup?.name }, cors);
     }
     if (waiting(flow)) return send(200, { agent: null, flow: flowView(flow), setup: t.setup?.name }, cors);
     // Waiting for the Claude code: just wait. A short exec keeps the Sprite (and the sign-in on it) awake, without the lock.
@@ -969,6 +976,8 @@ async function handle(req, env, cors, waitUntil) {
     if (action === "peer") {
       return (await setPeer(env, k, agent, bodyOf.addr, bodyOf.level)) ? send(200, { ok: true }, cors) : send(400, { error: "unknown agent or level" }, cors);
     }
+    // actNudge: Act for me on the app's message nudges (the user's own rules on those turns).
+    if (action === "actNudge") return (await put(env, "agents", k, { ...agent, actNudge: !!on }), send(200, { ok: true }, cors));
     if (action === "push" || action === "pushAuto" || action === "read") {
       if (action === "pushAuto" && on && !agent.push) return send(409, { error: "Let the app message your agent first." }, cors);
       await put(env, "agents", k, action === "push" ? { ...agent, push: !!on, ...(!on && { pushAuto: false }) } : action === "pushAuto" ? { ...agent, pushAuto: !!on } : { ...agent, unread: 0 });

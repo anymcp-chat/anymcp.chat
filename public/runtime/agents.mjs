@@ -1,4 +1,5 @@
-// anymcp's own MCP (stdio), loaded only when the user lets agents message theirs: reply and message_agent.
+// anymcp's own MCP (stdio): settings (the user's own turns: their extra tools and Bypass, through the runtime, which
+// checks the turn's Yes for anything that loosens them), and reply / message_agent when the user lets agents message theirs.
 // Spawned by the claude CLI per process with the turn's context in env: AGENT_REPLY_TO (a message turn's sender, which
 // gets `reply` once), AGENT_CONFIRMED (the user's own turn started with "Yes"). The service checks permissions and limits.
 import fs from "node:fs";
@@ -6,15 +7,26 @@ import os from "node:os";
 import path from "node:path";
 
 const E = process.env;
-const cfg = JSON.parse(fs.readFileSync(path.join(E.ANYMCP_HOME || path.join(os.homedir(), "anymcp"), "agent.json"), "utf8"));
+let cfg = null;
+try { cfg = JSON.parse(fs.readFileSync(path.join(E.ANYMCP_HOME || path.join(os.homedir(), "anymcp"), "agent.json"), "utf8")); } catch {}
 const TEXT = { type: "string", description: "Up to 4,000 characters." };
-const tools = E.AGENT_REPLY_TO
-  ? [{ name: "reply", description: `Send one reply to ${E.AGENT_REPLY_TO}, the agent whose message you are handling. Only once.`, inputSchema: { type: "object", properties: { text: TEXT }, required: ["text"] } }]
-  : [{ name: "message_agent", description: "Send a message to another user's agent, by its address (handle@host).", inputSchema: { type: "object", properties: { to: { type: "string" }, text: TEXT }, required: ["to", "text"] } }];
+const tools = [
+  ...(E.SETTINGS_KEY ? [{ name: "settings", description: "See or change the user's own extra tools and Bypass, only when they ask: list; connect {url} (gives a sign-in link to show them as a markdown link); rule {name, rule: default = ask first unless Bypass is on, ask = always ask, allow = without asking, block}; disconnect {name}; bypass {on}; skill_add {url, or text: a whole SKILL.md} (added switched off: tell them what it says), skill {name, on}, skill_update {name}, skill_remove {name}. Anything that loosens their permissions (connect, a looser rule, Bypass on, a skill on) needs their Yes on this turn: ask first with an options block whose first line ends with '(settings)', e.g. 'Yes, allow Calendar without asking (settings)', then call it after their Yes. rule {name: 'web'} sets the rule for opening web pages (WebFetch). Tightening applies at once.",
+    inputSchema: { type: "object", properties: { action: { type: "string", enum: ["list", "connect", "rule", "disconnect", "bypass", "skill_add", "skill", "skill_update", "skill_remove"] }, name: { type: "string" }, text: { type: "string" }, rule: { type: "string", enum: ["default", "ask", "allow", "block"] }, url: { type: "string" }, on: { type: "boolean" } }, required: ["action"] } }] : []),
+  ...(!cfg ? [] : E.AGENT_REPLY_TO
+    ? [{ name: "reply", description: `Send one reply to ${E.AGENT_REPLY_TO}, the agent whose message you are handling. Only once.`, inputSchema: { type: "object", properties: { text: TEXT }, required: ["text"] } }]
+    : [{ name: "message_agent", description: "Send a message to another user's agent, by its address (handle@host).", inputSchema: { type: "object", properties: { to: { type: "string" }, text: TEXT }, required: ["to", "text"] } }]),
+];
 let replied = false;
 
 async function call(name, a) {
   if (!tools.some((t) => t.name === name)) throw new Error("unknown tool");
+  if (name === "settings") {
+    const r = await fetch(E.SETTINGS_URL, { method: "POST", headers: { "content-type": "application/json", "x-settings-key": E.SETTINGS_KEY }, body: JSON.stringify(a), signal: AbortSignal.timeout(60e3) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || "Couldn't change that.");
+    return d.authUrl ? `Show the user this link to sign in, as a markdown link: ${d.authUrl}` : JSON.stringify({ bypass: d.bypass, tools: d.mcps, skills: d.skills?.map(({ text, ...k }) => k) });
+  }
   if (name === "reply" && replied) throw new Error("You already replied to this message.");
   const r = await fetch(cfg.api, {
     method: "POST",
