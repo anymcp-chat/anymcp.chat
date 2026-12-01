@@ -162,7 +162,12 @@ function runTurn(text, images, send, push, yes) {
     i.type === "application/pdf" ? { type: "document", source: { type: "base64", media_type: i.type, data: i.data }, title: i.name }
     : i.type === "text/plain" ? { type: "document", source: { type: "text", media_type: i.type, data: Buffer.from(i.data, "base64").toString("utf8") }, title: i.name }
     : { type: "image", source: { type: "base64", media_type: i.type, data: i.data } };
-  const content = [...images.map(block), ...(text ? [{ type: "text", text }] : [])];
+  const content = (text, images) => [...images.map(block), ...(text ? [{ type: "text", text }] : [])];
+  // A follow-up the user sends while this turn runs goes into it (as Agent Keyboard): the CLI answers each message
+  // with its own result, so the turn ends at the last one, and its reply is all of them.
+  let want = 1;
+  const replies = [];
+  l.inject = (text, images) => (want++, l.c.stdin.write(JSON.stringify({ type: "user", message: { role: "user", content: content(text, images) } }) + "\n"));
   const names = new Map(), inputs = new Map(), tools = [], sent = [];
   let repeat = "", repeats = 0, stopped = null, ctx = 0;
   return new Promise((resolve) => {
@@ -192,14 +197,17 @@ function runTurn(text, images, send, push, yes) {
           // A message that went out: quoted in the chat under the reply.
           if (!b.is_error && (name === "reply" || name === "message_agent")) sent.push({ to: name === "reply" ? push?.replyTo : String(inputs.get(b.tool_use_id)?.to ?? ""), text: String(inputs.get(b.tool_use_id)?.text ?? "").slice(0, 4000) });
         }
+      } else if (ev.type === "result" && --want > 0) {
+        if (ev.result) replies.push(ev.result);
       } else if (ev.type === "result" || ev.type === "closed") {
-        l.onEvent = null;
+        l.onEvent = l.inject = null;
+        if (ev.type === "result" && replies.length) ev = { ...ev, result: [...replies, ev.result].filter(Boolean).join("\n\n") };
         if (ev.type === "result") l.idleT = setTimeout(() => l === live && closeLive(), IDLE_MS);
         if (ctx) state.usage = { ctx, at: Date.now() };
         resolve({ result: ev.type === "result" ? ev : null, err: l.err, tools, sent, stopped });
       }
     };
-    l.c.stdin.write(JSON.stringify({ type: "user", message: { role: "user", content } }) + "\n");
+    l.c.stdin.write(JSON.stringify({ type: "user", message: { role: "user", content: content(text, images) } }) + "\n");
   });
 }
 
@@ -257,6 +265,10 @@ function next() {
   if (m) save(), m.kind === "user" ? userTurn(m.text, m.images) : agentTurn(m);
 }
 function userTurn(text, images) {
+  addUser(text, images);
+  startJob(seen(text), images).catch((e) => console.error("turn:", e));
+}
+function addUser(text, images) {
   const thumbs = images.filter((i) => i.type.startsWith("image/")).map((i) => {
     const name = `${crypto.randomUUID()}.${i.type.slice(6).replace("jpeg", "jpg")}`;
     fs.writeFileSync(path.join(PHOTOS, name), Buffer.from(i.data, "base64"));
@@ -265,7 +277,6 @@ function userTurn(text, images) {
   const n = thumbs.length;
   state.history.push({ role: "user", text, ...(n ? { photos: n, thumbs } : {}), ...(images.length > n ? { files: images.length - n } : {}), ts: Date.now() });
   save();
-  startJob(seen(text), images).catch((e) => console.error("turn:", e));
 }
 const busy = () => !!job && !job.done;
 
@@ -394,6 +405,12 @@ http
         if (!text && !images.length) return json(res, 400, { error: "empty message" });
         // queue: sent while a turn runs. Kept here (not in the tab) and run after it, so closing the tab loses nothing
         // and the bar never sends it twice.
+        // Into the running turn when it's the user's own (not a push) and a "yes" needs no confirm tools it lacks.
+        if (body.queue && busy() && live?.inject && !live.push && (live.confirmed || !/^yes\b/i.test(text))) {
+          addUser(text, images);
+          live.inject(text, images);
+          return json(res, 202, { injected: true });
+        }
         if (body.queue) {
           if ((state.pending ?? []).filter((m) => m.kind === "user").length >= 10) return json(res, 429, { error: "Up to 10 queued messages." });
           (state.pending ??= []).push({ kind: "user", text, images });

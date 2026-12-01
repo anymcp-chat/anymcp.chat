@@ -1188,7 +1188,12 @@
     m.sending = true; // until the agent answers, the turn's end leaves it be (drain), so it can't go out twice
     try {
       const r = await call(agent.url, "/messages", { method: "POST", body: JSON.stringify({ text: m.text, images: m.images ?? [], queue: true }) });
-      if (r.status === 202) m.sent = true;
+      if (r.status === 202 && (await r.json()).injected) {
+        // In the running turn now: shown above its reply, as the agent records it.
+        queue = queue.filter((x) => x !== m);
+        const n = (m.images ?? []).filter((i) => i.type.startsWith("image/")).length;
+        history.push({ role: "user", text: m.text, thumbs: m.thumbs ?? [], photos: n, files: (m.images ?? []).length - n });
+      } else if (r.status === 202) m.sent = true;
       else if (r.status !== 409) await json(r);
     } catch (e) {
       queue = queue.filter((x) => x !== m);
