@@ -119,7 +119,7 @@ const postForm = async (u, f) => {
 };
 const tokens = (d, old = {}) => ({ ...old, access: d.access_token, refresh: d.refresh_token || old.refresh, exp: d.expires_in ? Date.now() + d.expires_in * 1000 : 0, dead: false });
 async function relist(m) {
-  const { tools } = await listTools(m.url, m.auth?.access);
+  const { tools } = await listTools(m.url, m.auth?.access ?? null); // null, not undefined: mcpCall's default is the app's own token
   const ro = (t) => !m.custom && t.annotations?.readOnlyHint; // a pasted URL's own "read-only" isn't taken at its word
   Object.assign(m, { reads: tools.filter(ro).map((t) => t.name), writes: tools.filter((t) => !ro(t)).map((t) => t.name), listed: Date.now() });
 }
@@ -129,7 +129,7 @@ async function prep() {
     if (!allows(m.url)) { delete X.mcps[n]; continue; }
     if (m.auth?.refresh && m.auth.exp && m.auth.exp < Date.now() + 120e3)
       try { m.auth = tokens(await postForm(m.auth.token, { grant_type: "refresh_token", refresh_token: m.auth.refresh, client_id: m.auth.client, client_secret: m.auth.secret, resource: m.auth.resource }), m.auth); } catch { m.auth.dead = true; }
-    if (!m.auth?.dead && Date.now() - (m.listed ?? 0) > 600e3) await relist(m).catch((e) => e.status === 401 && m.auth && (m.auth.dead = true));
+    if (!m.auth?.dead && Date.now() - (m.listed ?? 0) > 600e3) await relist(m).catch((e) => e.status === 401 && ((m.auth ??= {}).dead = true)); // also one saved without sign-in: it now shows Sign in
   }
   for (const [n, k] of Object.entries(X.skills)) if (!allows(k.url, "skill")) delete X.skills[n];
   saveX(), syncSkills();
@@ -145,7 +145,7 @@ async function connect(url, title, rule = "default") {
   const old = Object.entries(X.mcps).find(([, m]) => m.url === url)?.[0];
   const name = old ?? slug(title || new URL(url).hostname.replace(/^(www|mcp|api)\./, "").split(".")[0]);
   try {
-    const { server } = await listTools(url);
+    const { server } = await listTools(url, null); // no token: never the app's own
     X.mcps[name] = { url, title: title || server || name, rule: X.mcps[old]?.rule ?? rule, ...(!listed(url) && { custom: true }) };
     await relist(X.mcps[name]);
     return saveX(), { ok: true, name };
