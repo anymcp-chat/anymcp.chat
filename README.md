@@ -23,7 +23,7 @@ Everything is one Cloudflare Pages project (`wrangler.toml`): static files in `p
 
 ## Runtime API
 All routes except `/health` need `Authorization: Bearer <the user's SaaS session JWT>` (checked against the SaaS's JWKS; `sub` must be the Sprite's user).
-- `POST /messages {text, images?: [{type, data}]}` (up to 4 base64 photos) → SSE frames: `text` (delta), `tool` {name}, `changed` {tool} (a write tool succeeded), then `done` {text} or `error` {error}. One turn at a time (409 when busy).
+- `POST /messages {text, images?: [{type, data}]}` (up to 4 base64 photos) → SSE frames: `text` (delta), `tool` {name}, `changed` {tool} (a write tool succeeded), then `done` {text} or `error` {error}. One turn at a time (409 when busy). With `queue: true` it answers 202 instead: the runtime keeps the message (`state.json`) and runs it after the current turn (or now, if none), tab or not; `GET /conversation` lists them as `queued` (up to 10).
 - `GET /conversation` → `{history, busy}`
 - `POST /cancel`, `POST /restart` (new session, clears history)
 - `POST /push` (no token): runs the app message the service left in `~/anymcp/push.json` as one turn (never confirmed, except the `auto` tools in it: the app's `pushAuto` the user allowed; $0.25 budget), and answers with its SSE like `/messages`. 404 without a message, 409 when busy.
