@@ -81,7 +81,8 @@ let X = { bypass: false, web: "default", mcps: {}, skills: {} }; // web: WebFetc
 try { X = { ...X, ...JSON.parse(fs.readFileSync(EXTRAS, "utf8")) }; } catch {}
 const saveX = () => fs.writeFileSync(EXTRAS, JSON.stringify(X), { mode: 0o600 });
 const appTools = () => { try { return JSON.parse(fs.readFileSync(ALLOW, "utf8")); } catch { return {}; } };
-const allows = (url, k = "url") => { const a = appTools().allow ?? []; return a === "*" || (Array.isArray(a) && a.some((e) => e?.custom || (url && e?.[k] === url))); };
+// Never the app's own MCP as an extra: its tools would skip the app's controls (confirm tools, what messages may do, tell_my_agent).
+const allows = (url, k = "url") => { const a = appTools().allow ?? []; if (k === "url" && url && URL.canParse(url) && new URL(url).origin === new URL(E.MCP_URL).origin) return false; return a === "*" || (Array.isArray(a) && a.some((e) => e?.custom || (url && e?.[k] === url))); };
 const SKILLS = path.join(WORK, ".claude", "skills");
 // Only skills that are on are on disk, where the CLI finds them (--setting-sources project, in the user's own turns).
 const syncSkills = () => {
@@ -140,7 +141,7 @@ const SETTINGS_KEY = b64u(crypto.randomBytes(24)); // the settings tool's key to
 const signIns = new Map(); // state -> { name, title, url, rule, meta, client, secret, verifier, redirect, at }
 async function connect(url, title, rule = "default") {
   if (!/^https:\/\//.test(url ?? "") || !URL.canParse(url)) throw new Error("Give an https MCP URL.");
-  if (!allows(url)) throw new Error(`${E.SAAS_NAME || "This app"} doesn't allow that tool.`);
+  if (!allows(url)) throw new Error(`${E.SAAS_NAME || "This app"} doesn't allow that tool${new URL(url).origin === new URL(E.MCP_URL).origin ? ": its tools are already yours here" : ""}.`);
   if (!(rule in RANK)) rule = "default";
   const old = Object.entries(X.mcps).find(([, m]) => m.url === url)?.[0];
   const name = old ?? slug(title || new URL(url).hostname.replace(/^(www|mcp|api)\./, "").split(".")[0]);
