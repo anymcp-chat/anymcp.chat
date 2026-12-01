@@ -249,9 +249,23 @@ async function startJob(text, images, push) {
   send(out.error ? { type: "error", error: out.error } : { type: "done", text: out.reply });
   j.subs.forEach((r) => r.end());
   // The turn finishes (and lands in history) even if every page went away.
-  // Agent messages that arrived meanwhile run next, one at a time.
-  const next = state.pending?.shift();
-  if (next) save(), agentTurn(next);
+  next();
+}
+// Messages that arrived meanwhile (the user's, queued from the bar, and agents') run next, one at a time, tab or not.
+function next() {
+  const m = state.pending?.shift();
+  if (m) save(), m.kind === "user" ? userTurn(m.text, m.images) : agentTurn(m);
+}
+function userTurn(text, images) {
+  const thumbs = images.filter((i) => i.type.startsWith("image/")).map((i) => {
+    const name = `${crypto.randomUUID()}.${i.type.slice(6).replace("jpeg", "jpg")}`;
+    fs.writeFileSync(path.join(PHOTOS, name), Buffer.from(i.data, "base64"));
+    return `/photos/${name}`;
+  });
+  const n = thumbs.length;
+  state.history.push({ role: "user", text, ...(n ? { photos: n, thumbs } : {}), ...(images.length > n ? { files: images.length - n } : {}), ts: Date.now() });
+  save();
+  startJob(seen(text), images).catch((e) => console.error("turn:", e));
 }
 const busy = () => !!job && !job.done;
 
@@ -355,7 +369,8 @@ http
         // Newest first pages of 40: ?before=<index> for older ones; start is the first message's index.
         const end = Math.min(Number(url.searchParams.get("before")) || state.history.length, state.history.length);
         const start = Math.max(0, end - 40);
-        return json(res, 200, { history: state.history.slice(start, end), start, busy: busy() });
+        const queued = (state.pending ?? []).filter((m) => m.kind === "user").map((m) => ({ text: m.text }));
+        return json(res, 200, { history: state.history.slice(start, end), start, busy: busy(), queued });
       }
       if (req.method === "GET" && url.pathname === "/stream") return job ? attach(res) : json(res, 404, { error: "no turn" });
       if (req.method === "POST" && url.pathname === "/cancel") {
@@ -377,16 +392,17 @@ http
           .filter((i) => /^(image\/(jpeg|png|gif|webp)|application\/pdf|text\/plain)$/.test(i?.type) && typeof i.data === "string" && i.data.length < 7_000_000)
           .map((i) => ({ type: i.type, data: i.data, ...(i.type.startsWith("image/") ? {} : { name: String(i.name || "attachment").slice(0, 200) }) }));
         if (!text && !images.length) return json(res, 400, { error: "empty message" });
+        // queue: sent while a turn runs. Kept here (not in the tab) and run after it, so closing the tab loses nothing
+        // and the bar never sends it twice.
+        if (body.queue) {
+          if ((state.pending ?? []).filter((m) => m.kind === "user").length >= 10) return json(res, 429, { error: "Up to 10 queued messages." });
+          (state.pending ??= []).push({ kind: "user", text, images });
+          save();
+          if (!busy()) next(); // the turn ended meanwhile
+          return json(res, 202, { queued: true });
+        }
         if (busy()) return json(res, 409, { error: "busy" });
-        const thumbs = images.filter((i) => i.type.startsWith("image/")).map((i) => {
-          const name = `${crypto.randomUUID()}.${i.type.slice(6).replace("jpeg", "jpg")}`;
-          fs.writeFileSync(path.join(PHOTOS, name), Buffer.from(i.data, "base64"));
-          return `/photos/${name}`;
-        });
-        const n = thumbs.length;
-        state.history.push({ role: "user", text, ...(n ? { photos: n, thumbs } : {}), ...(images.length > n ? { files: images.length - n } : {}), ts: Date.now() });
-        save();
-        startJob(seen(text), images).catch((e) => console.error("turn:", e));
+        userTurn(text, images);
         return attach(res);
       }
       json(res, 404, { error: "not found" });
@@ -395,4 +411,4 @@ http
       else res.end();
     }
   })
-  .listen(PORT, () => console.log(`anymcp runtime on :${PORT}`));
+  .listen(PORT, () => (console.log(`anymcp runtime on :${PORT}`), next())); // messages queued before a restart

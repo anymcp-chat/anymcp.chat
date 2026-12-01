@@ -1145,6 +1145,7 @@
       if (job.phase === "sending" || (job.phase === "streaming" && !job.resync)) return; // a turn from this tab renders itself
       history = j.history;
       start = j.start ?? 0;
+      if (j.queued) queue = [...j.queued.map((q) => ({ ...q, sent: true })), ...queue.filter((m) => !m.sent)];
       connErr = "";
       loaded = true;
       if (j.busy) return void attach(); // a turn from before (or another tab) is running: replay it and follow it
@@ -1175,11 +1176,34 @@
 
   function submit(m) {
     if (!agent) return;
-    if (busy) {
-      queue.push(m);
-      return render();
-    }
+    if (busy) return void enqueue(m);
     run(m);
+  }
+  // Sent while a turn runs: the agent keeps it and runs it next, even if this tab closes (sent: the bar only shows it).
+  // An agent from before this answers 409: then this tab keeps it and sends it after the turn, as before.
+  async function enqueue(m) {
+    queue.push(m);
+    render();
+    if (DEMO) return;
+    m.sending = true; // until the agent answers, the turn's end leaves it be (drain), so it can't go out twice
+    try {
+      const r = await call(agent.url, "/messages", { method: "POST", body: JSON.stringify({ text: m.text, images: m.images ?? [], queue: true }) });
+      if (r.status === 202) m.sent = true;
+      else if (r.status !== 409) await json(r);
+    } catch (e) {
+      queue = queue.filter((x) => x !== m);
+      note(`Couldn't queue that message: ${e.message}`, true);
+    }
+    m.sending = false;
+    render();
+    drain();
+  }
+  // After a turn: follow the queued message the agent started, or send this tab's own.
+  function drain() {
+    const m = queue[0];
+    if (busy || !m || m.sending) return;
+    queue.shift();
+    m.sent ? loadConversation() : run(m);
   }
   async function run({ text, images = [], thumbs: th = [] }) {
     clearTimeout(doneT);
@@ -1194,9 +1218,9 @@
       const r = await call(agent.url, "/messages", { method: "POST", body: JSON.stringify({ text, images }) });
       if (r.status === 409) {
         history.pop();
-        queue.unshift({ text, images, thumbs: th });
         job.resync = true;
         job.phase = "streaming";
+        enqueue({ text, images, thumbs: th }); // a turn from elsewhere is running: the agent keeps this for after it
         return void loadConversation();
       }
       if (!r.ok) await json(r);
@@ -1253,7 +1277,7 @@
     busy = false;
     job = end.type === "done" ? { phase: "done", summary: head(end.text) || "Done" } : { phase: "error", message: head(end.error) || "Something went wrong" };
     settle();
-    if (queue.length) run(queue.shift());
+    drain();
   }
   function settle() {
     clearTimeout(doneT);
