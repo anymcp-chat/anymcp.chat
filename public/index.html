@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <title>anymcp.chat: an embedded agent for any web app with an MCP server</title>
-<meta name="description" content="Give each of your users their own Claude agent inside your app, using only your MCP server's tools. Set it up with one prompt to your coding agent.">
+<meta name="description" content="Give each of your users their own Claude agent inside your app, using your MCP server's tools and web search. Set it up with one prompt to your coding agent.">
 <link rel="canonical" href="https://anymcp.chat/">
 <meta property="og:title" content="anymcp.chat: an embedded agent for any web app with an MCP server">
-<meta property="og:description" content="Each of your users gets their own Claude agent inside your app, using only your MCP server's tools.">
+<meta property="og:description" content="Each of your users gets their own Claude agent inside your app, using your MCP server's tools and web search.">
 <meta property="og:url" content="https://anymcp.chat/">
 <meta property="og:image" content="https://anymcp.chat/og.png?v=2">
 <meta property="og:image:width" content="1200">
@@ -129,7 +129,7 @@ footer .logo{margin-bottom:12px}
       <li class="link" aria-hidden="true"><span>plain words</span></li>
       <li class="plain"><b>"Shorten my headline"</b>They ask in plain words.</li>
       <li class="link" aria-hidden="true"><span>your MCP</span></li>
-      <li><b>Only your tools, as that user</b>The agent calls your MCP's tools, and nothing else.</li>
+      <li><b>Only your tools, as that user</b>The agent calls your MCP's tools and can search the web, nothing else.</li>
       <li class="link" aria-hidden="true"><span>changed</span></li>
       <li class="plain"><b>Their data changes</b>and your page refreshes, right where they're looking.</li>
     </ol>
@@ -155,7 +155,7 @@ footer .logo{margin-bottom:12px}
     <h2>Your MCP is the boundary.</h2>
     <div class="cards">
       <div class="card"><div class="ic" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg></div><h3>Only what the token allows</h3><p>The agent can do exactly what that user's own token lets it do. No more.</p></div>
-      <div class="card"><div class="ic" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M4.929 4.929 19.07 19.071"/></svg></div><h3>No shell, files or web</h3><p>Claude is limited to your MCP's tools.</p></div>
+      <div class="card"><div class="ic" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M4.929 4.929 19.07 19.071"/></svg></div><h3>No shell or files</h3><p>Claude is limited to your MCP's tools and read-only web search.</p></div>
       <div class="card"><div class="ic" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></div><h3>"Yes" first</h3><p>Sensitive tools you list, like publishing or contacting people, need the user's "Yes".</p></div>
       <div class="card"><div class="ic" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg></div><h3>Their keys stay theirs</h3><p>Users' Claude credentials stay in their own Sprite, never with anymcp.chat or your app.</p></div>
     </div>

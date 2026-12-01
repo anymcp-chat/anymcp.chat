@@ -5,7 +5,7 @@ description: Add anymcp.chat to a web app, so each signed-in user can turn on th
 
 # Add anymcp.chat to this app
 
-anymcp.chat gives each of the app's users their own Claude agent in a chat bar on the page. The agent runs on the user's own Fly Sprite with their own Claude account, and its only tools are this app's MCP tools, called as that user. There's no signup: anymcp reads the app's config from its own domain.
+anymcp.chat gives each of the app's users their own Claude agent in a chat bar on the page. The agent runs on the user's own Fly Sprite with their own Claude account, and its only tools are this app's MCP tools, called as that user, plus read-only web search and fetch (never on turns your server pushes). There's no signup: anymcp reads the app's config from its own domain.
 
 First check what the app already has, then add only what's missing. Ask the human before you create an MCP server or change how sign-in works.
 

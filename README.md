@@ -1,6 +1,6 @@
 # anymcp
 
-An agent bar for any SaaS that has an MCP server. Each user's own Claude Code runs on their own Fly Sprite and can only use the SaaS's MCP tools, as that user.
+An agent bar for any SaaS that has an MCP server. Each user's own Claude Code runs on their own Fly Sprite and can only use the SaaS's MCP tools, as that user, plus WebSearch and WebFetch on the user's own turns.
 
 Spec: the "anymcp spec" note on lingxiao.io's Agent Keyboard. First SaaS: minmax.page. Domain: anymcp.chat.
 
