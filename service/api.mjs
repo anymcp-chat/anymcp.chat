@@ -196,7 +196,7 @@ async function advance(env, flow, t) {
       const P = prefix(flow.tenant), mine = (n) => isApps(flow.tenant, n ?? "");
       for (const x of await s.list("anymcp-").catch(() => [])) if (mine(x.name) && x.name !== flow.sprite) await s.remove(x.name).catch(() => {});
       if (flow.claude) { // the setup provider's Claude, after our own Fly sign-in: no Claude sign-in
-        await s.exec(flow.sprite, install(env, runtimeEnv(flow, t)), { timeoutMs: 30e3 });
+        await s.exec(flow.sprite, install(env, flow, t), { timeoutMs: 30e3 });
         return to(flow, "install", `installing the agent with your ${flow.provider} Claude`);
       }
       // Each app has one Claude connector in the user's Fly account, for its Sprites only (policy P), as Agent
@@ -207,7 +207,7 @@ async function advance(env, flow, t) {
       if (keep) {
         if (keep.access_policy?.name_prefix !== P) await s.setPolicy(keep.id, P);
         Object.assign(flow, { connection: keep.id, reused: true });
-        await s.exec(flow.sprite, install(env, runtimeEnv(flow, t)), { timeoutMs: 30e3 });
+        await s.exec(flow.sprite, install(env, flow, t), { timeoutMs: 30e3 });
         return to(flow, "install", "installing the agent with your saved Claude sign-in");
       }
       await claudeLoginStart(s, flow.sprite);
@@ -235,7 +235,7 @@ async function advance(env, flow, t) {
       await s.setPolicy(r.id, P); // shared by this app's Sprites
       // A new Claude account replaces the app's old connector (setup only runs while the app has no agent).
       if (flow.newClaude) for (const c of await s.connections().catch(() => [])) if (c.id !== r.id && c.access_policy?.name_prefix === P) await s.removeConnection(c.id).catch(() => {});
-      await s.exec(flow.sprite, install(env, runtimeEnv(flow, t)), { timeoutMs: 30e3 });
+      await s.exec(flow.sprite, install(env, flow, t), { timeoutMs: 30e3 });
       return to(flow, "install", "installing the agent");
     }
     case "install": {
@@ -280,13 +280,15 @@ const download = (env) => RUNTIME.map((f) => `curl -fsSL ${shq(`${base(env)}/run
 // Swap in a newer runtime when one is published, unless a turn is running. With the tenant: also the app's tools limit
 // and the Sprite's own URL (the extra tools' sign-in comes back to it), read by the runtime on each turn.
 // due: where the runtime reports its next scheduled run (POST /api/due, with this agent's key).
+const toolsJson = (t, url, due) => `mkdir -p ~/anymcp && printf %s ${shq(b64(JSON.stringify({ allow: t.tools ?? [], self: url, ...(t.schedules === false ? { schedules: false } : due && { due }) })))} | base64 -d > ~/anymcp/tools.json`;
 const autoUpdate = (env, t, agent, due) =>
-  (t ? `mkdir -p ~/anymcp && printf %s ${shq(b64(JSON.stringify({ allow: t.tools ?? [], self: agent.url, ...(t.schedules === false ? { schedules: false } : due && { due }) })))} | base64 -d > ~/anymcp/tools.json && ` : "") +
+  (t ? `${toolsJson(t, agent.url, due)} && ` : "") +
   `mkdir -p ~/anymcp/app/new && cd ~/anymcp/app && ${download(env).replaceAll("/app/", "/app/new/")} && ` +
   `{ ${RUNTIME.map((f) => `cmp -s new/${f} ${f}`).join(" && ")} || { curl -sf localhost:8080/health | grep -q '"busy":false' && mv new/* . && sprite-env services restart anymcp; }; }`;
 const health = `for _ in $(seq 30); do curl -sf localhost:8080/health >/dev/null && exit 0; sleep 2; done; echo "the agent did not come up" >&2; exit 1`;
 /** Starts the install in tmux on the Sprite and returns at once; it leaves ok/fail in ~/anymcp-install.status. */
-function install(env, vars) {
+function install(env, flow, t) {
+  const vars = runtimeEnv(flow, t); // and the app's tools limit now, not at the next page load (until then every connect failed)
   const envFile = Object.entries(vars).map(([k, v]) => `${k}=${shq(v)}`).join("\n") + "\n";
   const run = `#!/usr/bin/env bash\nset -a; . "$HOME/anymcp.env"; set +a\nexport PATH="$HOME/.local/bin:$PATH"\nexec node "$HOME/anymcp/app/server.mjs"\n`;
   const steps = [
@@ -299,6 +301,7 @@ function install(env, vars) {
   const job = `#!/usr/bin/env bash\nif { ${steps}; } > ~/anymcp-install.log 2>&1; then echo ok > ~/anymcp-install.status; else { echo fail; tail -c 300 ~/anymcp-install.log; } > ~/anymcp-install.status; fi\nrm -f ~/anymcp-install.sh\n`;
   return [
     `umask 077; rm -f ~/anymcp-install.status`,
+    toolsJson(t, flow.url),
     `printf %s ${shq(b64(envFile))} | base64 -d > ~/anymcp.env`,
     `printf %s ${shq(b64(job))} | base64 -d > ~/anymcp-install.sh`,
     `{ tmux kill-session -t anymcp-install 2>/dev/null || true; }`,
@@ -414,7 +417,7 @@ async function accept(env, k, flow, agent, t) {
   const sprite = await s.create(flow.sprite).catch((e) => (e.status === 409 ? s.get(flow.sprite) : Promise.reject(e)));
   await s.setPublic(flow.sprite);
   flow.url = sprite.url.replace(/\/$/, "");
-  await s.exec(flow.sprite, install(env, runtimeEnv(flow, t)), { timeoutMs: 30e3 }); // the bar's poll follows the rest
+  await s.exec(flow.sprite, install(env, flow, t), { timeoutMs: 30e3 }); // the bar's poll follows the rest
   return to(flow, "install", `installing the agent with your ${flow.provider} setup`);
 }
 
