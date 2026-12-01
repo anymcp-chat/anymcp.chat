@@ -14,6 +14,9 @@ const tools = [
   ...(E.SETTINGS_KEY ? [{ name: "settings", description: "See or change the user's own extra tools, skills, Bypass and scheduled runs, only when they ask: list; connect {url} (gives a sign-in link to show them as a markdown link); rule {name, rule: default = ask first unless Bypass is on, ask = always ask, allow = without asking, block}; disconnect {name}; bypass {on}; skill_add {url, or text: a whole SKILL.md} (added switched off: tell them what it says), skill {name, on}, skill_update {name}, skill_remove {name}. Anything that loosens their permissions (connect, a looser rule, Bypass on, a skill on) needs their Yes on this turn: ask first with a fenced code block whose info string is `options`, one choice per line (the chat shows them as buttons), whose first line ends with '(settings)' and second line is 'No', e.g. 'Yes, allow Calendar without asking (settings)', then call it after their Yes. rule {name: 'web'} sets the rule for opening web pages (WebFetch). Tightening applies at once. Scheduled runs (only when they ask, up to 5): schedule_add {prompt: what to do each time, in their words; hours: [0-23]; minute (default 0); days: [0-6], 0 = Sunday (default every day); tz (default theirs)}, schedule {id, on: false pauses}, schedule_remove {id}; adding or resuming one needs their Yes like the above: first show the prompt and the times, e.g. 'Yes, schedule it (settings)'. A run happens without them: their tools' rules and Bypass apply, and what needs a Yes waits in the chat.",
     inputSchema: { type: "object", properties: { action: { type: "string", enum: ["list", "connect", "rule", "disconnect", "bypass", "skill_add", "skill", "skill_update", "skill_remove", "schedule_add", "schedule", "schedule_remove"] }, name: { type: "string" }, text: { type: "string" }, rule: { type: "string", enum: ["default", "ask", "allow", "block"] }, url: { type: "string" }, on: { type: "boolean" },
       id: { type: "string" }, prompt: { type: "string" }, hours: { type: "array", items: { type: "integer" } }, minute: { type: "integer" }, days: { type: "array", items: { type: "integer" } }, tz: { type: "string" } }, required: ["action"] } }] : []),
+  // The CLI's --permission-prompt-tool: asks the runtime about a tool that isn't allowed yet, by the user's rules as they are now
+  // (a rule they changed earlier in this turn counts at once).
+  ...(E.SETTINGS_KEY ? [{ name: "approve", description: "Internal permission check used by the system. Never call it yourself.", inputSchema: { type: "object", properties: { tool_name: { type: "string" }, input: { type: "object" } }, required: ["tool_name"] } }] : []),
   ...(!cfg ? [] : E.AGENT_REPLY_TO
     ? [{ name: "reply", description: `Send one reply to ${E.AGENT_REPLY_TO}, the agent whose message you are handling. Only once.`, inputSchema: { type: "object", properties: { text: TEXT }, required: ["text"] } }]
     : [{ name: "message_agent", description: "Send a message to another user's agent, by its address (handle@host).", inputSchema: { type: "object", properties: { to: { type: "string" }, text: TEXT }, required: ["to", "text"] } }]),
@@ -22,6 +25,11 @@ let replied = false;
 
 async function call(name, a) {
   if (!tools.some((t) => t.name === name)) throw new Error("unknown tool");
+  if (name === "approve") {
+    const r = await fetch(E.SETTINGS_URL, { method: "POST", headers: { "content-type": "application/json", "x-settings-key": E.SETTINGS_KEY }, body: JSON.stringify({ action: "approve", tool: a.tool_name }), signal: AbortSignal.timeout(10e3) });
+    const d = await r.json().catch(() => ({}));
+    return JSON.stringify(d.allow ? { behavior: "allow", updatedInput: a.input ?? {} } : { behavior: "deny", message: d.error || "That needs the user's \"Yes\" first." });
+  }
   if (name === "settings") {
     const r = await fetch(E.SETTINGS_URL, { method: "POST", headers: { "content-type": "application/json", "x-settings-key": E.SETTINGS_KEY }, body: JSON.stringify(a), signal: AbortSignal.timeout(60e3) });
     const d = await r.json().catch(() => ({}));

@@ -355,6 +355,7 @@ function plan(confirmed, push) {
       ...(!push && { SETTINGS_URL: `http://127.0.0.1:${PORT}/local`, SETTINGS_KEY }) } } } })] : []), "--strict-mcp-config",
     "--tools", web.join(","), "--setting-sources", web.includes("Skill") ? "project" : "", // project: the user's skills in WORK
     "--settings", '{"cleanupPeriodDays":3650}', // the CLI deletes transcripts idle 30 days: keep the agent's memory of the chat
+    ...(local && !push ? ["--permission-prompt-tool", "mcp__anymcp__approve"] : []), // the user's own turns: a rule changed mid-turn counts at once
     "--allowedTools", `mcp__${MCP}__*`, ...(local ? ["mcp__anymcp__*"] : []), ...web.filter((t) => t !== "WebFetch" || fetchFree),
     ...xs.flatMap(([n, m, free]) => (free ? [`mcp__${n}__*`] : [...(m.reads ?? []), ...(m.writes ?? []).filter((t) => confirmed.includes(t))].map((t) => `mcp__${n}__${t}`))),
     ...((b) => (b.length ? ["--disallowedTools", ...b] : []))([
@@ -652,7 +653,15 @@ http
     // The agent's settings tool (agents.mjs): local only, with this process's key; a loosening change needs the turn's Yes.
     if (req.method === "POST" && url.pathname === "/local") {
       if (!/^(::ffff:)?127\.0\.0\.1$|^::1$/.test(req.socket.remoteAddress) || req.headers["x-settings-key"] !== SETTINGS_KEY || !live || live.push) return json(res, 403, { error: "forbidden" });
-      try { return json(res, 200, { ...(await setting(await readBody(req), { confirmed: live.confirmed })), ...toolsInfo() }); } catch (e) { return json(res, 400, { error: e.message }); }
+      try {
+        const b = await readBody(req);
+        if (b.action === "approve") { // an extra tool's call, by its rule now: free, read-only, or named by this turn's Yes
+          const [, n, t] = /^mcp__(.+?)__(.+)$/.exec(String(b.tool ?? "")) ?? [], m = n && Object.hasOwn(X.mcps, n) && X.mcps[n];
+          const allow = !!m && m.rule !== "block" && !m.auth?.dead && (m.rule === "allow" || (m.rule === "default" && X.bypass) || !!m.reads?.includes(t) || live.confirmed.includes(t));
+          return json(res, 200, { allow });
+        }
+        return json(res, 200, { ...(await setting(b, { confirmed: live.confirmed })), ...toolsInfo() });
+      } catch (e) { return json(res, 400, { error: e.message }); }
     }
 
     const token = (req.headers.authorization || "").replace(/^Bearer /i, "");
