@@ -1011,7 +1011,7 @@
   const svc = async (path, data) =>
     json(await call(SERVICE, `${path}?tenant=${encodeURIComponent(TENANT)}`, data ? { method: "POST", body: JSON.stringify(data) } : {}));
   // Keeps the Sprite awake through the turn even if this tab closes (not waited for).
-  const awake = () => DEMO || svc("/api/agent", { action: "awake" }).catch(() => {});
+  const awake = () => DEMO || call(SERVICE, `/api/agent?tenant=${encodeURIComponent(TENANT)}`, { method: "POST", body: JSON.stringify({ action: "awake" }), keepalive: true }).catch(() => {}); // keepalive: still sent as the tab closes
 
   async function refresh() {
     clearTimeout(pollT);

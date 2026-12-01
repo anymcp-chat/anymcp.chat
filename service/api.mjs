@@ -963,7 +963,8 @@ async function handle(req, env, cors, waitUntil) {
       return send(200, { ok: true }, cors);
     }
     // awake: the bar sends a message (or re-attaches to a turn): keep the Sprite up until the turn ends, even if the tab closes.
-    if (action === "awake") return (await sprites(await creds(agent)).detach(agent.sprite, WATCH), send(200, { ok: true }, cors));
+    // Answered at once, the detach in waitUntil: the tab may close right after sending, and that cancels a pending handler.
+    if (action === "awake") return (waitUntil((async () => sprites(await creds(agent)).detach(agent.sprite, WATCH))().catch((e) => console.error("awake:", e.message))), send(200, { ok: true }, cors));
     if (action === "agent") return (await setAgentMsgs(env, k, !!on), send(200, { ok: true }, cors));
     if (action === "peer") {
       return (await setPeer(env, k, agent, bodyOf.addr, bodyOf.level)) ? send(200, { ok: true }, cors) : send(400, { error: "unknown agent or level" }, cors);
