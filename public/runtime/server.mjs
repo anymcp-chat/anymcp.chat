@@ -421,7 +421,8 @@ function runTurn(text, images, send, push, yes) {
     i.type === "application/pdf" ? { type: "document", source: { type: "base64", media_type: i.type, data: i.data }, title: i.name }
     : i.type === "text/plain" ? { type: "document", source: { type: "text", media_type: i.type, data: Buffer.from(i.data, "base64").toString("utf8") }, title: i.name }
     : { type: "image", source: { type: "base64", media_type: i.type, data: i.data } };
-  const content = (text, images) => [...images.map(block), ...(text ? [{ type: "text", text }] : [])];
+  const now = () => { try { return new Date().toLocaleString("en-US", { timeZone: state.tz || "UTC", dateStyle: "full", timeStyle: "short" }) + ` (${state.tz || "UTC"})`; } catch { return new Date().toISOString(); } };
+  const content = (text, images) => [{ type: "text", text: `[It's ${now()} for the user.]` }, ...images.map(block), ...(text ? [{ type: "text", text }] : [])];
   // A follow-up the user sends while this turn runs goes into it (as Agent Keyboard): the CLI answers each message
   // with its own result, so the turn ends at the last one, and its reply is all of them.
   let want = 1;
