@@ -357,6 +357,7 @@
       const check = k === "push" || k === "pushAuto" || k === "messages" || k === "agentMsgs" || k === "bypass" || k === "actNudge";
       const v = k === "messages" ? agent?.messages?.on : k === "agentMsgs" ? agent?.messages?.agent : k === "bypass" ? tools?.bypass : k === "actNudge" ? agent?.messages?.act : agent?.[k];
       if (check) b.setAttribute("role", "menuitemcheckbox"), b.setAttribute("aria-checked", String(!!v));
+      b.style.display = ""; // shown unless a rule below hides it (the Tools view hid them all)
       if (k === "messages") b.style.display = agent?.messages && !agent.messages.gated && !agent.messages.nudge ? "" : "none"; // the app has agent messages on, and no gate of its own
       if (k === "agentMsgs") b.style.display = agent?.messages?.on || agent?.messages?.nudge ? "" : "none"; // nudge: the app carries messages, wakes the agent
       if (k === "pushAuto") b.style.display = agent?.push && "pushAuto" in agent ? "" : "none"; // the app lists tools, and push is on
