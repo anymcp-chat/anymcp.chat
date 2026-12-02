@@ -612,12 +612,21 @@ async function sendMessage(env, t, tenant, from, toAddr, text, confirmed) {
     await unlock(env, kr);
   }
   const code = await deliver(env, viaAgent(t, await get(env, "agents", kr)), msg);
-  const a = await get(env, "agents", kr);
-  if (code !== "200" && code !== "202") {
-    if (a) await put(env, "agents", kr, { ...a, recv: (a.recv ?? []).filter((x) => x.at !== rec.at || x.from !== rec.from) }); // not delivered: doesn't count
-    return send(200, NOT);
-  }
-  if (a) await put(env, "agents", kr, { ...a, unread: (a.unread ?? 0) + 1 });
+  const ok = code === "200" || code === "202";
+  // Under the lock again: deliver() may take long, and a put from a stale copy would undo other senders' recv entries
+  // (service/tla/AgentMessage.tla). Past the wait, the count is skipped rather than risked.
+  let got = false;
+  for (let i = 0; i < 20 && !(got = await lock(env, kr)); i++) await new Promise((r) => setTimeout(r, 250));
+  let a;
+  if (got) {
+    try {
+      a = await get(env, "agents", kr);
+      if (a) await put(env, "agents", kr, ok ? { ...a, unread: (a.unread ?? 0) + 1 } : { ...a, recv: (a.recv ?? []).filter((x) => x.at !== rec.at || x.from !== rec.from) }); // not delivered: doesn't count
+    } finally {
+      await unlock(env, kr);
+    }
+  } else a = await get(env, "agents", kr);
+  if (!ok) return send(200, NOT);
   // Draft: waiting for the recipient's Yes (the first unanswered one counts); any message back from them answers it.
   const dk = `draft:${tenant}:${to}:${b.from}`;
   if (msg.run && !msg.reply && !(await get(env, "flows", dk))) await put(env, "flows", dk, { at: now() });

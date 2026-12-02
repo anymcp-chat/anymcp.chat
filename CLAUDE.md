@@ -5,3 +5,4 @@
 # Site rules
 
 - Links to other websites open in a new tab: `target="_blank" rel="noopener"`. Links within anymcp.chat open in place.
+- **TLA+ models for concurrent code** (`service/tla/`): before pushing a change to the D1 lease lock (`lock`/`unlock`), the agent-to-agent message path (`sendMessage`) or the hourly expire slot (`expireDrafts`) in `service/api.mjs`, or to the bar ↔ runtime queue (`enqueue`/`drain` in `public/bar.js`, `POST /messages` with `queue` and `next()` in `public/runtime/server.mjs`), update the matching model (`LeaseLock`, `AgentMessage`, `ExpireSlot`, `QueuedSend`) and run `service/tla/run.sh` (fetches Java + TLC into `.tmp/tla/dl` once; exits non-zero on a violated invariant). New shared state or a new caller with no model gets a small one (~50 lines) first; a race bug that ships gets re-modelled so the fix is proven.

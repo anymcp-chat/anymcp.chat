@@ -529,20 +529,20 @@ async function startJob(text, images, push) {
 // Messages that arrived meanwhile (the user's, queued from the bar, and agents') run next, one at a time, tab or not.
 function next() {
   const m = state.pending?.shift();
-  if (m) save(), m.kind === "user" ? userTurn(m.text, m.images) : m.kind === "schedule" ? scheduledTurn(m.id) : agentTurn(m);
+  if (m) save(), m.kind === "user" ? userTurn(m.text, m.images, m.id) : m.kind === "schedule" ? scheduledTurn(m.id) : agentTurn(m);
 }
-function userTurn(text, images) {
-  addUser(text, images);
+function userTurn(text, images, id) {
+  addUser(text, images, id);
   startJob(seen(text), images).catch((e) => console.error("turn:", e));
 }
-function addUser(text, images) {
+function addUser(text, images, id) {
   const thumbs = images.filter((i) => i.type.startsWith("image/")).map((i) => {
     const name = `${crypto.randomUUID()}.${i.type.slice(6).replace("jpeg", "jpg")}`;
     fs.writeFileSync(path.join(PHOTOS, name), Buffer.from(i.data, "base64"));
     return `/photos/${name}`;
   });
   const n = thumbs.length;
-  state.history.push({ role: "user", text, ...(n ? { photos: n, thumbs } : {}), ...(images.length > n ? { files: images.length - n } : {}), ts: Date.now() });
+  state.history.push({ role: "user", text, ...(n ? { photos: n, thumbs } : {}), ...(images.length > n ? { files: images.length - n } : {}), ...(id ? { id } : {}), ts: Date.now() });
   save();
 }
 const busy = () => !!job && !job.done;
@@ -705,15 +705,18 @@ http
         if (!text && !images.length) return json(res, 400, { error: "empty message" });
         // queue: sent while a turn runs. Kept here (not in the tab) and run after it, so closing the tab loses nothing
         // and the bar never sends it twice.
+        // The bar re-posts a queued message with the same id until it gets an answer (service/tla/QueuedSend.tla): one we have is answered, not added.
+        const id = body.queue && typeof body.id === "string" && /^[\w-]{1,64}$/.test(body.id) ? body.id : null;
+        if (id && [...(state.pending ?? []), ...state.history].some((m) => m.id === id)) return json(res, 202, { queued: true });
         // Into the running turn when it's the user's own (not a push) and a "yes" needs no confirm tools it lacks.
         if (body.queue && busy() && live?.inject && !live.push && live.key === plan(unlocks(text), null).key) {
-          addUser(text, images);
+          addUser(text, images, id);
           live.inject(text, images);
           return json(res, 202, { injected: true });
         }
         if (body.queue) {
           if ((state.pending ?? []).filter((m) => m.kind === "user").length >= 10) return json(res, 429, { error: "Up to 10 queued messages." });
-          (state.pending ??= []).push({ kind: "user", text, images });
+          (state.pending ??= []).push({ kind: "user", text, images, ...(id ? { id } : {}) });
           save();
           if (!busy()) next(); // the turn ended meanwhile
           return json(res, 202, { queued: true });

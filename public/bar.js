@@ -1357,8 +1357,19 @@
     render();
     if (DEMO) return;
     m.sending = true; // until the agent answers, the turn's end leaves it be (drain), so it can't go out twice
+    m.id ??= crypto.randomUUID();
     try {
-      const r = await call(agent.url, "/messages", { method: "POST", body: JSON.stringify({ text: m.text, images: m.images ?? [], queue: true, tz: TZ }) });
+      // No answer (a lost 202, the agent restarting): the same id again until one comes; the agent keeps it once.
+      // Dropping it here let the user send it again while the agent had it: two runs (service/tla/QueuedSend.tla).
+      let r, i = 0;
+      for (; ; i++) {
+        r = await call(agent.url, "/messages", { method: "POST", body: JSON.stringify({ text: m.text, images: m.images ?? [], queue: true, id: m.id, tz: TZ }) }).catch((e) => e);
+        if (!(r instanceof Error) && r.status < 500) break;
+        if (!agent || (r instanceof Error && !(r instanceof TypeError))) throw r instanceof Error ? r : new Error(`Error ${r.status}`);
+        if (i === 1) note("Can't reach your agent. Trying again…");
+        await new Promise((ok) => setTimeout(ok, Math.min(2000 * (i + 1), 10000)));
+      }
+      if (i > 1) note("");
       if (r.status === 202 && (await r.json()).injected) {
         // In the running turn now: shown above its reply, as the agent records it.
         queue = queue.filter((x) => x !== m);
