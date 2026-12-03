@@ -1047,10 +1047,21 @@
     micBtn.replaceChildren(icon(voice === "live" ? "stop" : "mic"));
     micBtn.setAttribute("aria-label", voice === "live" ? "Stop dictation" : "Dictate");
   }
+  // Still on "Ask" for this site: say where each browser keeps "always allow the mic".
+  let micAsked = false;
+  const micHint = () => {
+    const ua = navigator.userAgent, other = "Asked every time? Allow the mic for this site in your browser's settings";
+    if (/iPhone|iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return /CriOS|FxiOS|EdgiOS/.test(ua) ? other : "Asked every time? aA \u2192 Website Settings \u2192 Microphone \u2192 Allow";
+    if (/Safari/.test(ua) && !/Chrome|Chromium|Edg/.test(ua)) return "Asked every time? Safari \u2192 Settings for this website \u2192 Microphone \u2192 Allow";
+    if (/Chrome|Edg/.test(ua)) return 'Asked every time? Pick "Allow while visiting the site"';
+    return other;
+  };
   function setVoice(v, err) {
     voice = v;
     paintMic();
-    note(v === "error" ? err : "", v === "error");
+    if (v === "error") note(err, true);
+    else if (v === "live") note(micAsked ? micHint() : "");
+    else if (!micAsked) note(""); // the hint stays until the message is sent
     paintZone();
   }
   function stopVoice() {
@@ -1093,7 +1104,13 @@
     setVoice("live");
   }
   show(micBtn, !!Rec);
-  on(micBtn, "click", () => (micBtn.blur(), voice === "live" ? stopVoice() : startVoice()));
+  on(micBtn, "click", () => {
+    micBtn.blur();
+    if (voice === "live") return stopVoice();
+    micAsked = false;
+    navigator.permissions?.query({ name: "microphone" }).then((p) => (micAsked = p.state === "prompt") && voice === "live" && note(micHint()), () => {}); // Firefox can't query the mic
+    startVoice();
+  });
   on(camBtn, "click", () => (camBtn.blur(), picker.click()));
   on(clipBtn, "click", () => (clipBtn.blur(), filePicker.click()));
   on(sendBtn, "click", () => send());
@@ -1621,9 +1638,9 @@
     }
     const s = document.body.style;
     if (expanded && !wide.matches) {
-      if (lockY == null) (lockY = scrollY), Object.assign(s, { position: "fixed", top: `-${lockY}px`, left: "0", right: "0", width: "100%", overflow: "hidden" });
+      if (lockY == null) (lockY = scrollY), Object.assign(s, { position: "fixed", top: `-${lockY}px`, left: "0", right: "0", width: "100%", overflow: "hidden" }), (html.overscrollBehaviorY = "none"); // pinned at the top, a drag on the header or composer pulled-to-refresh
     } else if (lockY != null) {
-      Object.assign(s, { position: "", top: "", left: "", right: "", width: "", overflow: "" });
+      Object.assign(s, { position: "", top: "", left: "", right: "", width: "", overflow: "" }), (html.overscrollBehaviorY = "");
       scrollTo(0, lockY);
       lockY = null;
     }
