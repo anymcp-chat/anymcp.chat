@@ -1201,7 +1201,7 @@
 
   async function refresh() {
     clearTimeout(pollT);
-    const had = !!agent;
+    const had = !!agent, setting = !!flow;
     let a = null, f = null, ok = true;
     const s = !DEMO && !!(await token());
     if (s)
@@ -1220,6 +1220,7 @@
     setDeadline();
     status();
     if (flow && flow.step !== "error") pollT = setTimeout(refresh, 3000);
+    else if (agent && setting && !flow) pollT = setTimeout(refresh, 0); // setup just finished: that answer has only the agent's url, fetch the full view (its messages, push…)
     if (agent && !had) (loaded = false), note(""), expanded && loadConversation(); // on again: drop the last Turn off's note
     if (!agent && !flow && !offering()) expanded = false;
     render();
