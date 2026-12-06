@@ -514,14 +514,14 @@
       return void toolsView.append(btn("x", "Cancel", () => ((connecting = null), paintMenu())));
     }
     toolsView.append(h("Tools"));
-    // Browser (apps that offer it): off (Block) until "Turn on" (rule Allow: it fills forms, the submit gate still holds unless Bypass is on); the first time installs it.
+    // Browser (apps that offer it): Block (off) until the user picks another rule; the first time installs it.
     for (const m of [{ name: "web", title: "Web pages", rule: tools.web, fixed: true }, ...(tools.browser ? [{ name: "browser", title: "Browser", rule: tools.browser.rule, fixed: true }] : []), ...tools.mcps])
       toolsView.append(l("label", "ak-peer", (row) => {
         const sel = l("select");
         sel.setAttribute("aria-label", `What ${m.title} may do`);
         for (const [v, t] of RULES) sel.append(l("option", "", (o) => ((o.value = v), (o.textContent = t), (o.selected = m.rule === v))));
         on(sel, "change", () => menuAct("tool", () => toolSet({ action: "rule", name: m.name, rule: sel.value })));
-        row.append(l("span", "", (x) => (x.textContent = m.title)), m.signIn ? btn("", "Sign in", (e) => (e.preventDefault(), connectTool({ url: m.url, title: m.title }, m.rule)), "ak-opt") : m.name === "browser" && m.rule === "block" ? btn("", "Turn on", (e) => (e.preventDefault(), menuAct("tool", () => toolSet({ action: "rule", name: "browser", rule: "allow" }))), "ak-opt") : pick(sel),
+        row.append(l("span", "", (x) => (x.textContent = m.title)), m.signIn ? btn("", "Sign in", (e) => (e.preventDefault(), connectTool({ url: m.url, title: m.title }, m.rule)), "ak-opt") : pick(sel),
           ...(m.fixed ? [] : [l("button", "ak-tools-x", (b) => ((b.type = "button"), b.append(icon("trash", 16)), b.setAttribute("aria-label", `Disconnect ${m.title}`), on(b, "click", (e) => (e.preventDefault(), menuAct("tool", () => toolSet({ action: "disconnect", name: m.name }))))))]));
       }));
     if (!tools.mcps.length) toolsView.append(l("p", "ak-tools-p", (x) => (x.textContent = "No tools connected yet.")));
