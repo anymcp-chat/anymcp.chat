@@ -1131,8 +1131,24 @@
       ta.scrollTop = ta.scrollHeight;
       saveDraft();
     };
-    r.onerror = (e) => rec === r && ((rec = null), e.error === "not-allowed" ? setVoice("error", "Mic blocked \u2014 allow it in your browser settings") : setVoice("idle"));
-    r.onend = () => rec === r && ((rec = null), setVoice("idle"));
+    r.onerror = (e) => {
+      if (rec !== r || e.error === "no-speech" || e.error === "aborted") return; // onend follows
+      rec = null;
+      e.error === "not-allowed" ? setVoice("error", "Mic blocked \u2014 allow it in your browser settings") : /network|service-not-allowed/.test(e.error) ? setVoice("error", "Dictation isn't available in this browser") : setVoice("idle");
+    };
+    // Desktop Chrome ends a continuous session after a short silence: start again until the mic is tapped off
+    // (stopVoice drops these handlers). Three ends within a second of starting in a row: it can't listen, stop.
+    let started = Date.now(), quick = 0;
+    r.onend = () => {
+      if (rec !== r) return;
+      quick = Date.now() - started < 1000 ? quick + 1 : 0;
+      if (quick < 3)
+        try {
+          return void ((started = Date.now()), (partial = ""), r.start());
+        } catch {}
+      rec = null;
+      setVoice("idle");
+    };
     r.start();
     setVoice("live");
   }
@@ -1379,6 +1395,7 @@
       }
     } catch (e) {
       connErr = `Couldn't reach your agent: ${e.message}`;
+      if (job.resync) convT = setTimeout(loadConversation, 5000); // a dropped turn: keep checking, or it stays "working" until a reload
     }
     loaded = true;
     render();
