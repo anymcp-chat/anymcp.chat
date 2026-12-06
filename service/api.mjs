@@ -10,7 +10,7 @@ import { mint, pollClaim, register, sprites } from "./fly.mjs";
 import { WAIT, claudeConnection, claudeLoginStart, claudeLoginSubmit, claudeLoginUrl, claudeLoginWhy } from "./claude.mjs";
 import { verifier } from "../public/runtime/jwt.mjs";
 
-const RUNTIME = ["server.mjs", "jwt.mjs", "agents.mjs"];
+const RUNTIME = ["server.mjs", "jwt.mjs", "agents.mjs", "browser.mjs"];
 const now = () => Date.now();
 const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 const b64 = (s) => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
@@ -45,6 +45,7 @@ async function fetchConfig(host) {
     ...(c.secrets === true && { secrets: true }), // the agent asks for keys with secret cards (the page's anymcp.secret takes them)
     ...(Array.isArray(c.pushAuto) && { pushAuto: c.pushAuto.filter((x) => typeof x === "string").slice(0, 50) }), // confirm tools a push may use, for users who allow it
     ...(c.agentMessages === true && { agentMessages: true }), // users' agents may message each other (POST /api/agent-message)
+    ...(c.browser === true && { browser: true }), // users may turn on the Browser (Playwright on their Sprite, in their own chats and scheduled runs)
     ...(c.schedules === false && { schedules: false }), // no scheduled runs (they call the app's MCP with nobody watching)
     ...(c.pushReplies === true && { pushReplies: true }), // replies to the user's own asks (POST /api/notify, kind "reply")
     ...(c.messageNudge === true && { messageNudge: true }), // the app carries messages itself and wakes the agent for each (POST /api/notify, kind "message")
@@ -280,7 +281,7 @@ const download = (env) => RUNTIME.map((f) => `curl -fsSL ${shq(`${base(env)}/run
 // Swap in a newer runtime when one is published, unless a turn is running. With the tenant: also the app's tools limit
 // and the Sprite's own URL (the extra tools' sign-in comes back to it), read by the runtime on each turn.
 // due: where the runtime reports its next scheduled run (POST /api/due, with this agent's key).
-const toolsJson = (t, url, due) => `mkdir -p ~/anymcp && printf %s ${shq(b64(JSON.stringify({ allow: t.tools ?? [], self: url, budgets: t.budgets ?? {}, ...(t.schedules === false ? { schedules: false } : due && { due }) })))} | base64 -d > ~/anymcp/tools.json`;
+const toolsJson = (t, url, due) => `mkdir -p ~/anymcp && printf %s ${shq(b64(JSON.stringify({ allow: t.tools ?? [], self: url, budgets: t.budgets ?? {}, ...(t.browser && { browser: true }), ...(t.schedules === false ? { schedules: false } : due && { due }) })))} | base64 -d > ~/anymcp/tools.json`;
 const autoUpdate = (env, t, agent, due) =>
   (t ? `${toolsJson(t, agent.url, due)} && ` : "") +
   `mkdir -p ~/anymcp/app/new && cd ~/anymcp/app && ${download(env).replaceAll("/app/", "/app/new/")} && ` +
