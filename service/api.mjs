@@ -38,7 +38,8 @@ async function fetchConfig(host) {
     origins: [`https://${host}`],
     confirm: Array.isArray(c.confirm) ? c.confirm.filter((x) => typeof x === "string").slice(0, 50) : [],
     model: ["sonnet", "haiku", "opus"].includes(c.model) ? c.model : "sonnet",
-    maxBudgetUsd: String(Math.min(Math.max(Number(c.maxBudgetUsd) || 1, 0.1), 2)), // the user's own Claude pays
+    // Suggested run caps (USD): the runtime takes them only below its defaults; the user's own setting wins. maxBudgetUsd: the old name for chat.
+    budgets: Object.fromEntries(["chat", "app", "people", "schedule"].map((k) => [k, Number(k === "chat" ? (c.budgets?.chat ?? c.maxBudgetUsd) : c.budgets?.[k])]).filter(([, v]) => v >= 0.05)),
     instructions: str(c.instructions, 4000) ?? "",
     ...(httpsUrl(c.pushJwksUrl) && { pushJwksUrl: c.pushJwksUrl }), // the app's push key (POST /api/notify)
     ...(c.secrets === true && { secrets: true }), // the agent asks for keys with secret cards (the page's anymcp.secret takes them)
@@ -262,7 +263,6 @@ function runtimeEnv(flow, t) {
     ALLOWED_ORIGINS: t.origins.join(","),
     CONFIRM_TOOLS: (t.confirm ?? []).join(","),
     MODEL: t.model ?? "",
-    MAX_BUDGET_USD: t.maxBudgetUsd ?? "1",
     INSTRUCTIONS: t.instructions ?? "",
     SECRETS: t.secrets ? "1" : "",
     ...claudeEnv(flow),
@@ -280,7 +280,7 @@ const download = (env) => RUNTIME.map((f) => `curl -fsSL ${shq(`${base(env)}/run
 // Swap in a newer runtime when one is published, unless a turn is running. With the tenant: also the app's tools limit
 // and the Sprite's own URL (the extra tools' sign-in comes back to it), read by the runtime on each turn.
 // due: where the runtime reports its next scheduled run (POST /api/due, with this agent's key).
-const toolsJson = (t, url, due) => `mkdir -p ~/anymcp && printf %s ${shq(b64(JSON.stringify({ allow: t.tools ?? [], self: url, ...(t.schedules === false ? { schedules: false } : due && { due }) })))} | base64 -d > ~/anymcp/tools.json`;
+const toolsJson = (t, url, due) => `mkdir -p ~/anymcp && printf %s ${shq(b64(JSON.stringify({ allow: t.tools ?? [], self: url, budgets: t.budgets ?? {}, ...(t.schedules === false ? { schedules: false } : due && { due }) })))} | base64 -d > ~/anymcp/tools.json`;
 const autoUpdate = (env, t, agent, due) =>
   (t ? `${toolsJson(t, agent.url, due)} && ` : "") +
   `mkdir -p ~/anymcp/app/new && cd ~/anymcp/app && ${download(env).replaceAll("/app/", "/app/new/")} && ` +
@@ -500,7 +500,7 @@ async function notify(req, env, t, tenant) {
   // A nudge with Act for me on: the user's own rules for their tools, and the app's confirm tools within agentAuto.
   const act = nudge && !!agent.actNudge;
   const auto = act ? (t.agentAuto === "*" ? t.confirm : (t.agentAuto ?? []).filter((x) => t.confirm.includes(x))) : agent.pushAuto && !nudge && !reply ? (t.pushAuto ?? []).filter((x) => t.confirm.includes(x)) : [];
-  const code = await deliver(env, agent, { from: new URL(c.iss).host, text: c.text, auto, ...(act && { act }) });
+  const code = await deliver(env, agent, { from: new URL(c.iss).host, text: c.text, auto, ...(act && { act }), ...(nudge && { kind: "message" }) });
   const a = await get(env, "agents", k);
   if (code === "200") {
     if (a) await put(env, "agents", k, { ...a, unread: (a.unread ?? 0) + 1 });
@@ -596,7 +596,7 @@ async function sendMessage(env, t, tenant, from, toAddr, text, confirmed) {
       const pair = recv.filter((x) => x.from === b.from).length + lastDay(s.recv).filter((x) => x.from === to).length;
       const fresh = !sent.some((x) => x.to === to);
       if (level === "blocked" || pair >= 20 || recv.length >= 30 || (fresh && new Set(sent.map((x) => x.to)).size >= 20)) return send(200, NOT);
-      // Only a hosted agent runs. At most 12 runs a day ($3 at $0.25 each); past that, messages wait in the chat like Inbox.
+      // Only a hosted agent runs. At most 12 runs a day (each within the user's `people` run budget); past that, messages wait in the chat like Inbox.
       const run = !!r.sprite && handles(t, r) && ["draft", "auto", "bypass"].includes(level) && recv.filter((x) => x.run).length < 12;
       const ceiling = t.agentAuto === "*" ? t.confirm : (t.agentAuto ?? []).filter((x) => t.confirm.includes(x));
       const name = (a) => a.name || a.msg.addr.split("@")[0];

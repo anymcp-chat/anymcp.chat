@@ -10,7 +10,7 @@
 //   USER_SUB          the one user this Sprite serves (the JWT's sub)
 //   ALLOWED_ORIGINS   comma-separated origins allowed to call (the SaaS app)
 //   CONFIRM_TOOLS     comma-separated tool names that need the user's "Yes" first
-//   MODEL, INSTRUCTIONS, MAX_BUDGET_USD
+//   MODEL, INSTRUCTIONS
 //   SECRETS           "1": the app takes keys through the bar's secret cards
 //   ANTHROPIC_BASE_URL, CLAUDE_CODE_OAUTH_TOKEN  Claude via the Sprites connector
 import http from "node:http";
@@ -32,7 +32,13 @@ const WORK = path.join(HOME, "work"); // empty cwd: no CLAUDE.md, nothing to rea
 const STATE = path.join(HOME, "state.json");
 const MCP_CFG = path.join(HOME, "mcp.json");
 const INBOX = path.join(HOME, "push.json"); // an app's message, written by the service over the Sprites exec API
-const PUSH_BUDGET = "0.25";
+// Each run's cap in USD, by who starts it: the user's own chats, the app (news, replies), other people (message nudges, agent
+// messages), scheduled runs. The user's own setting (X.budgets: a number, or null = no cap) wins; else the app's suggestion, if lower.
+const BUDGETS = { chat: 1, app: 0.25, people: 0.25, schedule: 5 };
+const BUDGET_NAMES = { chat: "your own chats", app: "the app's messages", people: "messages from other people", schedule: "scheduled runs" };
+const budgetDefault = (k) => { const v = appTools().budgets?.[k]; return v > 0 ? Math.min(v, BUDGETS[k]) : BUDGETS[k]; }; // the app's suggestion (tools.json)
+const budget = (k) => (Object.hasOwn(X.budgets, k) ? X.budgets[k] : budgetDefault(k));
+const budgetKind = (push) => (!push ? "chat" : push.sched ? "schedule" : push.replyTo || push.people ? "people" : "app");
 // Agent messages: the service writes this file ({key, api, address}) when the user lets other agents message theirs.
 // Without it the agent has no anymcp tools and runs exactly as before.
 const AGENT_CFG = path.join(HOME, "agent.json");
@@ -77,7 +83,7 @@ listTools().then(({ tools }) => tools.forEach((t) => t.annotations?.readOnlyHint
 // skills: { <name>: { description, text, url, on } }: one SKILL.md each, instructions only (no shell or files to run them).
 // tools.json: { allow: [{name, url, preinstalled} | {skill, name, preinstalled} | {custom: true}] | "*", self: this Sprite's URL }, written by the service.
 const EXTRAS = path.join(HOME, "extras.json"), MCP_X = path.join(HOME, "mcp-extra.json"), ALLOW = path.join(HOME, "tools.json");
-let X = { bypass: false, web: "default", mcps: {}, skills: {} }; // web: WebFetch's rule ("Web pages")
+let X = { bypass: false, web: "default", mcps: {}, skills: {}, budgets: {} }; // web: WebFetch's rule ("Web pages")
 try { X = { ...X, ...JSON.parse(fs.readFileSync(EXTRAS, "utf8")) }; } catch {}
 const saveX = () => fs.writeFileSync(EXTRAS, JSON.stringify(X), { mode: 0o600 });
 const appTools = () => { try { return JSON.parse(fs.readFileSync(ALLOW, "utf8")); } catch { return {}; } };
@@ -185,6 +191,7 @@ async function oauthCallback(q) {
 const toolsInfo = () => ({
   allow: appTools().allow ?? [],
   bypass: !!X.bypass,
+  budgets: Object.fromEntries(Object.keys(BUDGETS).map((k) => [k, { usd: budget(k), set: Object.hasOwn(X.budgets, k), default: budgetDefault(k) }])), // usd null: no cap
   web: X.web,
   mcps: Object.entries(X.mcps).map(([name, m]) => ({ name, title: m.title, url: m.url, rule: m.rule, ...(m.auth?.dead && { signIn: true }) })),
   skills: Object.entries(X.skills).map(([name, k]) => ({ name, description: k.description, url: k.url, on: !!k.on, text: k.text })),
@@ -196,8 +203,8 @@ const toolsInfo = () => ({
 // needs the user's Yes on this turn).
 async function setting(c, ask) {
   const m = c.name === "web" ? { rule: X.web } : X.mcps[c.name];
-  const looser = c.action === "connect" || (c.action === "bypass" && c.on) || (c.action === "rule" && m && RANK[c.rule] > RANK[m.rule]) || (c.action === "skill" && c.on) || c.action === "schedule_add" || (c.action === "schedule" && c.on);
-  if (ask && looser && !ask.confirmed.includes("settings")) throw new Error('That loosens the user\'s permissions: first ask them with an options block whose first line starts with "Yes, " and ends with "(settings)" (e.g. "Yes, allow Calendar without asking (settings)") and second line is "No", then do it after their Yes.');
+  const looser = c.action === "connect" || (c.action === "bypass" && c.on) || (c.action === "rule" && m && RANK[c.rule] > RANK[m.rule]) || (c.action === "skill" && c.on) || c.action === "schedule_add" || (c.action === "schedule" && c.on) || c.action === "budget"; // a cap, up or down: always the user's call
+  if (ask && looser && !ask.confirmed.includes("settings")) throw new Error('That needs the user\'s Yes: first ask them with an options block whose first line starts with "Yes, " and ends with "(settings)" (e.g. "Yes, allow Calendar without asking (settings)") and second line is "No", then do it after their Yes.');
   if (c.action === "list") return { ok: true };
   // Skills: added (or updated) switched off, so the user reads it first; switching one on loosens.
   if (c.action === "skill_add" || c.action === "skill_update") {
@@ -215,6 +222,13 @@ async function setting(c, ask) {
   }
   if (/^schedule/.test(c.action)) return schedule(c);
   if (c.action === "connect") return connect(String(c.url ?? ""), c.title && String(c.title).slice(0, 40), c.rule);
+  if (c.action === "budget") {
+    if (!Object.hasOwn(BUDGETS, c.kind)) throw new Error("kind is chat, app, people or schedule.");
+    if (c.usd === undefined || c.usd === "default") delete X.budgets[c.kind];
+    else if (c.usd === null || (typeof c.usd === "number" && c.usd >= 0.05 && c.usd <= 50)) X.budgets[c.kind] = c.usd === null ? null : Math.round(c.usd * 100) / 100;
+    else throw new Error("usd is $0.05 to $50, null for no cap, or \"default\".");
+    return saveX(), { ok: true };
+  }
   if (c.action === "bypass") X.bypass = !!c.on;
   else if (!m) throw new Error(`No connected tool named ${c.name}.`);
   else if (c.action === "rule" && c.rule in RANK) c.name === "web" ? (X.web = c.rule) : (m.rule = c.rule);
@@ -365,7 +379,7 @@ function plan(confirmed, push) {
       ...(push && local ? ["mcp__anymcp__message_agent"] : []), // a turn started by a message (an app's or an agent's) can only reply
     ]),
     "--append-system-prompt", note(xs, push),
-    "--max-budget-usd", push ? PUSH_BUDGET : E.MAX_BUDGET_USD || "1",
+    ...(budget(budgetKind(push)) === null ? [] : ["--max-budget-usd", String(budget(budgetKind(push)))]),
     ...(E.MODEL ? ["--model", E.MODEL] : []),
   ];
   return { args, cfg, key: JSON.stringify([args, cfg, confirmed]) }; // a "Yes" turn never reuses a process from another
@@ -492,6 +506,7 @@ async function turn(text, images, send, push) {
   const base = { tools: r.tools, ...(r.sent.length && { sent: r.sent }), ...(r.did.length && { did: r.did }) };
   if (cancelled) return { ...base, error: "Stopped." };
   if (r.stopped) return { ...base, error: r.stopped };
+  if (r.result?.subtype === "error_max_budget_usd") { const k = budgetKind(push); return { ...base, error: `Stopped at your $${budget(k)} cap for ${BUDGET_NAMES[k]}. Change it in the menu.` }; }
   if (!r.result || r.result.is_error) {
     console.error("turn failed:", r.err.slice(-500));
     return { ...base, error: r.result?.result || "The agent stopped unexpectedly. Try again." };
@@ -640,7 +655,7 @@ http
             "Your reply waits for the user in this chat: start by saying plainly what you did on your own (e.g. \"Published your page with the new section\"), then what the message is about and anything you only prepared."
           : "If it's relevant to the user, you may look things up and prepare a draft with your tools, but don't publish, send or make anything public. " +
             "Your reply waits for the user in this chat: tell them briefly what the message is about and what you prepared, and ask what they'd like to do.");
-      startJob(framed, [], { auto, act: !!m.act }).catch((e) => console.error("push turn:", e));
+      startJob(framed, [], { auto, act: !!m.act, people: m.kind === "message" }).catch((e) => console.error("push turn:", e));
       return attach(res);
     }
 
