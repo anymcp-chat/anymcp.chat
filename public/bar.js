@@ -48,7 +48,7 @@
   let agent = null, flow = null, mcpToken = null, deadline = 0, DEMO = script.dataset.demo != null, demoRun = 0, coveredBy = null; // coveredBy: another bar whose full-screen sheet is open
   let history = [], start = 0, loaded = false, busy = false, queue = [], connErr = "";
   let job = { phase: "idle" }; // sending | streaming {startedAt, line, lineState, text, parts} | done {summary} | error {message}
-  let expanded = false, voice = "idle", menuOpen = false, pendingAct = null, offArmed = false, toolsOpen = false, permsOpen = false, connecting = null, tools = null, justAdded = "";
+  let expanded = false, voice = "idle", menuOpen = false, pendingAct = null, offArmed = false, toolsOpen = false, permsOpen = false, connecting = null, liCode = false, liNote = "", tools = null, justAdded = "";
   let pollT = 0, convT = 0, doneT = 0;
   let setupName = null, provWin = null; // the app's setup provider (its anymcp.json `setup`), if any; the tab opened for it in the tap
   let signedIn = false, known = false, offerText = null, offerErr = "", offerT = 0; // invite mode
@@ -510,7 +510,15 @@
       // Before connecting: what it means, and how its edits run.
       const pasted = !Array.isArray(tools.allow) || !tools.allow.some((e) => e.url === connecting.url);
       toolsView.append(l("p", "ak-tools-p", (x) => (x.textContent = `${location.hostname} can use your agent, so it will also be able to use ${connecting.title || "this tool"}.${pasted ? " This server sees everything your agent sends it. Only connect servers you trust." : ""} How should its edits run?`)));
-      for (const [rule, t] of [["default", "Ask me first"], ["allow", "Allow without asking"], ["block", "Block"]]) toolsView.append(btn("", t, () => connectTool(connecting, rule)));
+      // A tool whose sign-in has no app registration (Google's Gmail and Calendar) takes the user's own OAuth client.
+      const field = (ph, type = "text") => l("input", "", (x) => ((x.type = type), (x.placeholder = ph), (x.autocomplete = "off"), x.setAttribute("aria-label", ph)));
+      const cid = field("Client ID"), csec = field("Client secret", "password");
+      toolsView.append(l("details", "ak-skill", (d) => {
+        d.open = !pasted && !!tools.allow.find((e) => e.url === connecting.url)?.ownClient;
+        d.append(l("summary", "", (x) => (x.textContent = "Use my own OAuth client")), l("p", "ak-tools-p", (x) => (x.textContent = `For tools without automatic sign-in, like Google's. Make a Web application OAuth client with this redirect URI: ${tools.redirect || "(reload first)"}`)),
+          ...[cid, csec].map((i) => l("div", "ak-tools-url", (w) => w.append(i))));
+      }));
+      for (const [rule, t] of [["default", "Ask me first"], ["allow", "Allow without asking"], ["block", "Block"]]) toolsView.append(btn("", t, () => connectTool({ ...connecting, ...(cid.value.trim() && { client: { id: cid.value.trim(), secret: csec.value } }) }, rule)));
       return void toolsView.append(btn("x", "Cancel", () => ((connecting = null), paintMenu())));
     }
     toolsView.append(h("Tools"));
@@ -525,6 +533,32 @@
           ...(m.fixed ? [] : [l("button", "ak-tools-x", (b) => ((b.type = "button"), b.append(icon("trash", 16)), b.setAttribute("aria-label", `Disconnect ${m.title}`), on(b, "click", (e) => (e.preventDefault(), menuAct("tool", () => toolSet({ action: "disconnect", name: m.name }))))))]));
       }));
     if (!tools.mcps.length) toolsView.append(l("p", "ak-tools-p", (x) => (x.textContent = "No tools connected yet.")));
+    // Home connection: the Browser through the user's own computer (a Tailscale exit node), which LinkedIn needs.
+    if (tools.browser && tools.browser.rule !== "block") {
+      toolsView.append(h("Home connection"));
+      const form = (fields, label, fn) => l("form", "ak-tools-url", (f) => {
+        f.append(...fields, l("button", "ak-icon-btn ak-send", (b) => ((b.type = "submit"), b.append(icon("arrow-up")), b.setAttribute("aria-label", label), (b.disabled = !!pendingAct))));
+        on(f, "submit", (e) => (e.preventDefault(), menuAct("tool", fn)));
+      });
+      const field = (ph, type = "text") => l("input", "", (x) => ((x.type = type), (x.placeholder = ph), (x.required = true), (x.autocomplete = "off"), x.setAttribute("aria-label", ph)));
+      if (tools.browser.egress) {
+        toolsView.append(l("div", "ak-peer", (row) => row.append(l("span", "", (x) => (x.textContent = `Through ${tools.browser.egress}`)), btn("", "Turn off", () => menuAct("tool", () => ((liCode = false), toolSet({ action: "egress", on: false }))), "ak-opt"))));
+        const signedIn = (r) => ((liCode = r.state === "code"), (liNote = { in: "Signed in to LinkedIn.", verify: "LinkedIn wants another check (a captcha, or an approval in its app). Approve it if you can, then sign in again." }[r.state] ?? ""));
+        if (liNote) toolsView.append(l("p", "ak-tools-p", (x) => ((x.textContent = liNote), x.setAttribute("role", "status"))));
+        if (liCode) {
+          const code = field("Code from LinkedIn");
+          toolsView.append(l("p", "ak-tools-p", (x) => (x.textContent = "LinkedIn sent you a code (email, text or its app).")), form([code], "Send the code", async () => signedIn(await toolSet({ action: "linkedin_login", code: code.value }))));
+        } else {
+          const em = field("LinkedIn email", "email"), pw = field("LinkedIn password", "password");
+          toolsView.append(l("p", "ak-tools-p", (x) => (x.textContent = "Sign in to LinkedIn for your agent. Your password goes straight into LinkedIn's page on your agent's computer; your agent never sees it.")),
+            l("div", "ak-tools-url", (w) => w.append(em)), form([pw], "Sign in to LinkedIn", async () => signedIn(await toolSet({ action: "linkedin_login", email: em.value, password: pw.value }))));
+        }
+      } else {
+        const key = field("Tailscale auth key (tskey-\u2026)", "password"), exit = field("Your computer's Tailscale name or IP");
+        toolsView.append(l("p", "ak-tools-p", (x) => (x.textContent = "LinkedIn blocks cloud computers like your agent's. To use it, send the Browser through your own computer: install Tailscale there, turn on \u201cRun as exit node\u201d, allow it in Tailscale's admin console, and create an auth key. Automating LinkedIn breaks its terms and LinkedIn can restrict your account: turn this on only if you accept that.")),
+          l("div", "ak-tools-url", (w) => w.append(exit)), form([key], "Turn on the home connection", () => toolSet({ action: "egress", on: true, key: key.value, exit: exit.value })));
+      }
+    }
     const offered = tools.allow === "*" ? [] : tools.allow.filter((e) => e.url && !tools.mcps.some((m) => m.url === e.url));
     if (offered.length || tools.allow === "*" || tools.allow.some((e) => e.custom)) toolsView.append(h("Connect a tool"));
     for (const e of offered) toolsView.append(btn("arrow-right", e.preinstalled ? `${e.name || new URL(e.url).hostname}: sign in` : e.name || new URL(e.url).hostname, () => ((connecting = { url: e.url, title: e.name }), paintMenu())));
@@ -585,9 +619,9 @@
   function connectTool(c, rule) {
     connecting = null; // back to the list, success or error
     menuAct("tool", async () => {
-      const r = await toolSet({ action: "connect", url: c.url, title: c.title, rule });
+      const r = await toolSet({ action: "connect", url: c.url, title: c.title, rule, ...(c.client && { client: c.client }) });
       if (r.authUrl && !/^https:\/\//i.test(r.authUrl)) throw new Error("That tool's sign-in isn't an https link."); // it comes from the tool's server
-      connecting = r.authUrl ? { ...c, title: c.title || r.name, authUrl: r.authUrl } : null;
+      connecting = r.authUrl ? { url: c.url, title: c.title || r.name, authUrl: r.authUrl } : null; // the client secret isn't kept here
     });
   }
   async function push(v) {
