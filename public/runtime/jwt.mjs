@@ -10,15 +10,18 @@ const ALGS = {
 
 /** verifier({ jwksUrl, iss?, aud? }) → async (token) => claims | null */
 export function verifier({ jwksUrl, iss, aud }) {
-  let keys = [], fetchedAt = 0;
+  let keys = [], fetchedAt = 0, pending = null;
   return async (token) => {
     try {
       const [h, p, sig] = String(token).split(".");
       const head = part(h), claims = part(p), alg = ALGS[head.alg];
       if (!alg) return null;
-      if (!keys.some((k) => k.kid === head.kid) && Date.now() - fetchedAt > 60_000) {
-        fetchedAt = Date.now(); // at most one refetch a minute, so unknown kids can't hammer the JWKS
-        keys = (await (await fetch(jwksUrl)).json()).keys ?? [];
+      if (!keys.some((k) => k.kid === head.kid)) {
+        // At most one refetch a minute, so unknown kids can't hammer the JWKS. Requests meanwhile wait for it (the bar's
+        // first calls after setup come together); a failed fetch can be retried at once.
+        if (!pending && Date.now() - fetchedAt > 60_000)
+          (fetchedAt = Date.now()), (pending = fetch(jwksUrl).then((r) => r.json()).then((j) => void (keys = j.keys ?? [])).catch(() => void (fetchedAt = 0)).finally(() => (pending = null)));
+        await pending;
       }
       const jwk = keys.find((k) => k.kid === head.kid);
       if (!jwk) return null;
