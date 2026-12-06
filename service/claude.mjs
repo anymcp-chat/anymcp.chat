@@ -6,7 +6,7 @@
 import { Buffer } from "node:buffer";
 
 const S = "ak-login";
-const PANE = `tmux capture-pane -p -J -t ${S}`;
+const PANE = `tmux capture-pane -p -J -S - -t ${S}`; // -S -: with remain-on-exit the dead-pane notice pushes the screen into history
 const OUT = "~/anymcp-connector.out";
 const b64 = (s) => Buffer.from(s).toString("base64");
 // Sprites pause when no exec or request is open, freezing background tmux work; each poll holds one open
@@ -18,7 +18,9 @@ export async function claudeLoginStart(api, name) {
   await api.exec(
     name,
     `tmux kill-session -t ${S} 2>/dev/null; rm -f ${OUT}; ` +
-      `tmux new-session -d -s ${S} -x 500 -y 60 "env -u ANTHROPIC_BASE_URL -u CLAUDE_CODE_OAUTH_TOKEN $(command -v claude || echo ~/.local/bin/claude) setup-token"`,
+      `tmux new-session -d -s ${S} -x 500 -y 60 "env -u ANTHROPIC_BASE_URL -u CLAUDE_CODE_OAUTH_TOKEN $(command -v claude || echo ~/.local/bin/claude) setup-token"; ` +
+      // Keep its screen when it exits: it prints the token and quits, often before the job (polling each second) reads it.
+      `tmux set-option -w -t ${S} remain-on-exit on`,
     { timeoutMs: 30_000 },
   );
 }

@@ -851,7 +851,6 @@ async function handle(req, env, cors, waitUntil) {
 
   if (req.method === "GET" && path === "/api/agent") {
     let flow = await get(env, "flows", k);
-    if (flow && tenant.startsWith("ak-career")) console.log("diag flow", JSON.stringify({ step: flow.step, detail: flow.detail, error: flow.error, url: !!flow.loginUrl, since: flow.since, now: now(), src: flow.source, upd: flow.update }));
     // Waiting for the provider's handoff, then the user's OK (POST /api/confirm): nothing to advance, but they expire.
     const waiting = (f) => f?.step === "ak" || f?.step === "confirm";
     if (waiting(flow) && now() > flow.codeExpires && (await lock(env, k)))
