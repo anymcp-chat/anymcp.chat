@@ -243,10 +243,10 @@ async function oauthCallback(q) {
   const d = await postForm(p.meta.token_endpoint, { grant_type: "authorization_code", code: q.get("code"), redirect_uri: p.redirect, client_id: p.client, client_secret: p.secret, code_verifier: p.verifier, resource: p.resource });
   const m = (X.mcps[p.name] = { url: p.url, title: p.title, rule: p.rule, ...(!listed(p.url) && { custom: true }), auth: tokens(d, { token: p.meta.token_endpoint, client: p.client, secret: p.secret, resource: p.resource, own: p.own }) });
   await relist(m).catch(() => {});
-  for (const e of p.sib ?? []) { // the other Google tools, connected with the same sign-in, each keeping its own rule
+  for (const e of p.sib ?? []) { // the other Google tools, connected with the same sign-in: the rule picked for them all (one already there keeps its own)
     if (e.url === p.url) continue;
     const n = Object.entries(X.mcps).find(([, x]) => x.url === e.url)?.[0] ?? slug(e.name || new URL(e.url).hostname.split(".")[0]);
-    X.mcps[n] = { url: e.url, title: X.mcps[n]?.title ?? (e.name || n), rule: X.mcps[n]?.rule ?? "default", auth: { ...m.auth, resource: e.url } };
+    X.mcps[n] = { url: e.url, title: X.mcps[n]?.title ?? (e.name || n), rule: X.mcps[n]?.rule ?? p.rule, auth: { ...m.auth, resource: e.url } };
     await relist(X.mcps[n]).catch(() => {});
   }
   saveX();

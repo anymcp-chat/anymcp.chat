@@ -509,7 +509,7 @@
         );
       // Before connecting: what it means, and how its edits run.
       const pasted = !Array.isArray(tools.allow) || !tools.allow.some((e) => e.url === connecting.url);
-      toolsView.append(l("p", "ak-tools-p", (x) => (x.textContent = `${location.hostname} can use your agent, so it will also be able to use ${connecting.names || connecting.title || "this tool"}.${pasted ? " This server sees everything your agent sends it. Only connect servers you trust." : ""} How should its edits run?`)));
+      toolsView.append(l("p", "ak-tools-p", (x) => (x.textContent = `${location.hostname} can use your agent, so it will also be able to use ${connecting.names || connecting.title || "this tool"}.${pasted ? " This server sees everything your agent sends it. Only connect servers you trust." : ""} ${connecting.names ? "How should their edits run? You can change each one later." : "How should its edits run?"}`)));
       // A tool whose sign-in has no app registration (Google's Gmail and Calendar) takes the user's own OAuth client.
       // Kept in connecting, so a repaint (coming back from Google Cloud) doesn't empty them; no password field (the secret is masked text) so the browser neither fills a saved login in nor offers to save one.
       const field = (ph, k, mask) => l("input", "", (x) => ((x.type = "text"), mask && x.classList.add("ak-mask"), (x.placeholder = ph), (x.autocomplete = "off"), (x.spellcheck = false), x.setAttribute("autocapitalize", "off"), (x.name = k), (x.value = connecting[k] ?? ""), x.setAttribute("data-1p-ignore", ""), x.setAttribute("data-lpignore", "true"), x.setAttribute("aria-label", ph), on(x, "input", () => (connecting[k] = x.value))));
