@@ -514,8 +514,9 @@
       const field = (ph, type = "text") => l("input", "", (x) => ((x.type = type), (x.placeholder = ph), (x.autocomplete = "off"), x.setAttribute("aria-label", ph)));
       const cid = field("Client ID"), csec = field("Client secret", "password");
       toolsView.append(l("details", "ak-skill", (d) => {
-        d.open = !pasted && !!tools.allow.find((e) => e.url === connecting.url)?.ownClient;
-        const google = /\.googleapis\.com$/.test(new URL(connecting.url).hostname);
+        const google = /\.googleapis\.com$/.test(new URL(connecting.url).hostname), gHas = google && tools.mcps.some((m) => /\.googleapis\.com$/.test(new URL(m.url).hostname)); // its client is saved already
+        d.open = !pasted && !gHas && !!tools.allow.find((e) => e.url === connecting.url)?.ownClient;
+        if (gHas) toolsView.append(l("p", "ak-tools-p", (x) => (x.textContent = "This uses the Google client you already gave. Sign in once more: Google asks for all your Google tools together and connects them all.")));
         d.append(l("summary", "", (x) => (x.textContent = "Use my own OAuth client")), l("p", "ak-tools-p", (x) => (x.textContent = `For tools without automatic sign-in, like Google's. ${google ? "In Google Cloud (console.cloud.google.com): enable the Gmail API, Gmail MCP API, Calendar API and Calendar MCP API; set up the OAuth consent screen (External, Testing, with you as a test user); then create a Web application OAuth client, check \"Use this client for an AI-powered agent\", and add" : "Make a Web application OAuth client with"} this redirect URI: ${tools.redirect || "(reload first)"}. Leave these empty to reuse a client you saved before.`)),
           ...[cid, csec].map((i) => l("div", "ak-tools-url", (w) => w.append(i))));
       }));
