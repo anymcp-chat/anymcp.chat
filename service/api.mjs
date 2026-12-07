@@ -333,9 +333,11 @@ async function act(env, k, agent, action) {
   } else throw Object.assign(new Error("unknown action"), { code: 400 });
 }
 
-async function status(agent) {
+async function status(agent, T = [], T0 = 0) {
   try {
-    return { status: (await sprites(await creds(agent)).get(agent.sprite)).status ?? "unknown" };
+    const c = await creds(agent);
+    T.push(["creds", Date.now() - T0]);
+    return { status: (await sprites(c).get(agent.sprite)).status ?? "unknown" };
   } catch (e) {
     if (e.reconnect !== undefined) return { status: "reconnect Fly", reconnect: e.reconnect }; // on Agent Keyboard
     return { status: e.status === 404 ? "missing" : e.status === 401 || e.status === 400 ? "reconnect Fly" : "unknown" };
@@ -828,10 +830,11 @@ async function body(req) {
 }
 
 async function handle(req, env, cors, waitUntil) {
-  const u = new URL(req.url);
+  const u = new URL(req.url), T0 = Date.now(), T = []; // TEMP timing: GET /api/agent
   waitUntil?.(expireDrafts(env).catch((e) => console.error("expire:", e.message)));
   const tenant = u.searchParams.get("tenant");
   const t = await tenantOf(tenant);
+  T.push(["tenant", Date.now() - T0]);
   if (!t) return send(404, { error: "unknown tenant: no valid https://<host>/.well-known/anymcp.json" });
   const origin = req.headers.get("origin");
   if (origin && t.origins.includes(origin))
@@ -843,6 +846,7 @@ async function handle(req, env, cors, waitUntil) {
   if (u.pathname === "/api/agent-message/reachable") return reachable(req, env, t, tenant);
   if (u.pathname === "/api/agent-message/user") return userApi(req, env, t, tenant);
   const claims = await verify(t, (req.headers.get("authorization") ?? "").replace(/^Bearer /i, ""));
+  T.push(["verify", Date.now() - T0]);
   if (!claims) return send(401, { error: "unauthorized" }, cors);
   await init(env.DB);
   const k = `${tenant}:${claims.sub}`;
@@ -877,7 +881,10 @@ async function handle(req, env, cors, waitUntil) {
       // Each page load quietly brings the agent up to date.
       waitUntil((async () => sprites(await creds(agent)).exec(agent.sprite, autoUpdate(env, t, agent, env.TICK_SECRET && { api: `${base(env)}/api/due?tenant=${encodeURIComponent(tenant)}`, key: await dueKey(env, k) }), { timeoutMs: 60e3 }))().catch((e) => console.error("auto-update:", e.message)));
       if (agent.msgs && handles(t, agent)) waitUntil(drainInbox(env, agent).catch((e) => console.error("inbox:", e.message)));
-      return send(200, { agent: { url: agent.url, ...(await status(agent)), ...(agent.source === "ak" && { ak: true }), push: !!agent.push, ...(t.pushAuto?.length && { pushAuto: !!(agent.push && agent.pushAuto) }), unread: agent.unread ?? 0,
+      T.push(["db", Date.now() - T0]);
+      const st = await status(agent, T, T0);
+      T.push(["status", Date.now() - T0]), console.log("TIMING /api/agent", tenant, agent.source ?? "", JSON.stringify(T));
+      return send(200, { agent: { url: agent.url, ...st, ...(agent.source === "ak" && { ak: true }), push: !!agent.push, ...(t.pushAuto?.length && { pushAuto: !!(agent.push && agent.pushAuto) }), unread: agent.unread ?? 0,
         ...(t.agentMessages && { messages: { on: !!agent.msgs, agent: handles(t, agent), ...(t.messageGate && { gated: true }), ...(agent.msgs && { address: agent.msg?.addr }), peers: Object.values(agent.peers ?? {}).map((p) => ({ name: p.name, addr: p.addr, level: p.level ?? "request" })) } }),
         ...(!t.agentMessages && t.messageNudge && { messages: { on: false, nudge: true, agent: handles(t, agent), act: !!agent.actNudge } }) }, flow: flowView(flow), setup: t.setup?.name }, cors);
     }
