@@ -384,7 +384,7 @@
       if (k === "tools") b.style.display = tools && (tools.browser || tools.allow === "*" || tools.allow.length || tools.mcps.length || tools.skills.length || tools.schedules?.length) ? "" : "none";
       avail[k] = b.style.display !== "none";
       if (toolsOpen || (k !== "perms" && permsOpen !== PERMS.includes(k))) b.style.display = "none"; // each view shows only its own items
-      b.append(pendingAct === k ? l("div", "ak-spin ak-menu-spin") : icon(check && v ? "check" : ic, 16), l("span", "", (s) => (s.textContent = pendingAct === k ? busyLabel : k === "off" && offArmed ? "Tap again to turn off" : k === "tools" ? `${label} (${tools ? 1 + (tools.web !== "block") + (!!tools.browser && tools.browser.rule !== "block") + tools.mcps.length + tools.skills.length : 0})` : k === "perms" && !permsOpen && tools?.bypass ? `${label} \u00b7 Bypass on` : label)));
+      b.append(pendingAct === k ? l("div", "ak-spin ak-menu-spin") : icon(check && v ? "check" : ic, 16), l("span", "", (s) => (s.textContent = pendingAct === k ? busyLabel : k === "off" && offArmed ? "Tap again to turn off" : k === "tools" ? `${label} (${tools ? 1 + (tools.web !== "block") + (!!tools.browser && tools.browser.rule !== "block") + (!!tools.shell && tools.shell !== "block") + tools.mcps.length + tools.skills.length : 0})` : k === "perms" && !permsOpen && tools?.bypass ? `${label} \u00b7 Bypass on` : label)));
       b.disabled = pendingAct !== null || (k === "stop" && !busy);
     }
     for (const [h, ks] of heads) show(h, permsOpen && ks.some((k) => avail[k]));
@@ -540,11 +540,13 @@
       row.append(l("span", "", (x) => (x.textContent = m.title)), m.signIn ? btn("", "Sign in", (e) => (e.preventDefault(), Array.isArray(tools.allow) && tools.allow.some((a) => a.url === m.url && a.ownClient) ? ((connecting = { url: m.url, title: m.title }), paintMenu()) : connectTool({ url: m.url, title: m.title }, m.rule)), "ak-opt") : pick(sel),
         ...(m.fixed ? [] : [l("button", "ak-tools-x", (b) => ((b.type = "button"), b.append(icon("trash", 16)), b.setAttribute("aria-label", `Disconnect ${m.title}`), on(b, "click", (e) => (e.preventDefault(), menuAct("tool", () => toolSet({ action: "disconnect", name: m.name }))))))]));
     }));
-    toolsView.append(h("Built in"), l("p", "ak-tools-p", (x) => (x.textContent = "Web search finds pages, Web pages reads them, and the Browser opens them to click and fill in forms.")));
+    toolsView.append(h("Built in"), l("p", "ak-tools-p", (x) => (x.textContent = `Web search finds pages, Web pages reads them${tools.browser ? ", and the Browser opens them to click and fill in forms" : ""}.${tools.shell ? " Shell & files runs commands and edits files on your agent's own computer, to track down problems with your tools; only in your own chats." : ""}`)));
     toolsView.append(l("div", "ak-peer", (r) => r.append(l("span", "", (x) => (x.textContent = "Web search")), l("span", "", (x) => ((x.textContent = "Always on"), (x.style.flex = "none"))))));
     row({ name: "web", title: "Web pages", rule: tools.web, fixed: true });
     // Browser (apps that offer it): Block (off) until the user picks another rule; the first time installs it.
     if (tools.browser) row({ name: "browser", title: "Browser", rule: tools.browser.rule, fixed: true });
+    // Shell & files: commands and files on the agent's own computer, in the user's own chats only (Block = off)
+    if (tools.shell) row({ name: "shell", title: "Shell & files", rule: tools.shell, fixed: true });
     const isListed = (u) => Array.isArray(tools.allow) && tools.allow.some((e) => e.url === u), mine = tools.mcps.filter((m) => !isListed(m.url));
     const offered = tools.allow === "*" ? [] : tools.allow.filter((e) => e.url && !tools.mcps.some((m) => m.url === e.url));
     if (offered.length || tools.mcps.length > mine.length) toolsView.append(h(`From ${location.hostname}`));
