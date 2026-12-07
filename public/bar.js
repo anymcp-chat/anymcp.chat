@@ -572,7 +572,7 @@
         }
       } else {
         const key = field("Tailscale auth key (tskey-\u2026)", "password"), exit = field("Your computer's Tailscale name or IP");
-        toolsView.append(l("p", "ak-tools-p", (x) => (x.textContent = "LinkedIn blocks cloud computers like your agent's. To use it, send the Browser through your own computer: install Tailscale there, turn on \u201cRun as exit node\u201d, allow it in Tailscale's admin console, and create an auth key. Automating LinkedIn breaks its terms and LinkedIn can restrict your account: turn this on only if you accept that.")),
+        toolsView.append(l("p", "ak-tools-p", (x) => (x.textContent = "Some websites, like Reddit, Instagram or LinkedIn, block cloud computers like your agent's. To use them, send the Browser through your own computer: install Tailscale there, turn on \u201cRun as exit node\u201d, allow it in Tailscale's admin console, and create an auth key. Some sites don't allow automated use and may restrict your account: turn this on only if you accept that.")),
           l("div", "ak-tools-url", (w) => w.append(exit)), form([key], "Turn on the home connection", () => toolSet({ action: "egress", on: true, key: key.value, exit: exit.value })));
       }
     }
