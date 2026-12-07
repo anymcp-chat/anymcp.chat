@@ -528,7 +528,7 @@
       for (const [rule, t] of [["default", "Ask me first"], ["allow", "Allow without asking"], ["block", "Block"]]) toolsView.append(btn("", t, () => connectTool({ ...connecting, ...(cid.value.trim() && { client: { id: cid.value.trim(), secret: csec.value } }) }, rule)));
       return void toolsView.append(btn("x", "Cancel", () => ((connecting = null), paintMenu())));
     }
-    // The app's own tools first (connected or to sign in to), then Built in (always there), then MCP servers the user added.
+    // Built in, the app's own tools, the user's own MCP servers, skills, the home connection, schedules.
     const row = (m) => toolsView.append(l("label", "ak-peer", (row) => {
       const sel = l("select");
       sel.setAttribute("aria-label", `What ${m.title} may do`);
@@ -537,6 +537,11 @@
       row.append(l("span", "", (x) => (x.textContent = m.title)), m.signIn ? btn("", "Sign in", (e) => (e.preventDefault(), Array.isArray(tools.allow) && tools.allow.some((a) => a.url === m.url && a.ownClient) ? ((connecting = { url: m.url, title: m.title }), paintMenu()) : connectTool({ url: m.url, title: m.title }, m.rule)), "ak-opt") : pick(sel),
         ...(m.fixed ? [] : [l("button", "ak-tools-x", (b) => ((b.type = "button"), b.append(icon("trash", 16)), b.setAttribute("aria-label", `Disconnect ${m.title}`), on(b, "click", (e) => (e.preventDefault(), menuAct("tool", () => toolSet({ action: "disconnect", name: m.name }))))))]));
     }));
+    toolsView.append(h("Built in"), l("p", "ak-tools-p", (x) => (x.textContent = "Web search finds pages, Web pages reads them, and the Browser opens them to click and fill in forms.")));
+    toolsView.append(l("div", "ak-peer", (r) => r.append(l("span", "", (x) => (x.textContent = "Web search")), l("span", "", (x) => ((x.textContent = "Always on"), (x.style.flex = "none"))))));
+    row({ name: "web", title: "Web pages", rule: tools.web, fixed: true });
+    // Browser (apps that offer it): Block (off) until the user picks another rule; the first time installs it.
+    if (tools.browser) row({ name: "browser", title: "Browser", rule: tools.browser.rule, fixed: true });
     const isListed = (u) => Array.isArray(tools.allow) && tools.allow.some((e) => e.url === u), mine = tools.mcps.filter((m) => !isListed(m.url));
     const offered = tools.allow === "*" ? [] : tools.allow.filter((e) => e.url && !tools.mcps.some((m) => m.url === e.url));
     if (offered.length || tools.mcps.length > mine.length) toolsView.append(h(`From ${location.hostname}`));
@@ -545,11 +550,43 @@
     const gOwn = (e) => e.ownClient && /\.googleapis\.com$/.test(new URL(e.url).hostname), g = offered.filter(gOwn), gNames = g.map((e) => e.name || new URL(e.url).hostname).join(" and ");
     if (g.length > 1) toolsView.append(btn("arrow-right", `${gNames}: sign in`, () => ((connecting = { url: g[0].url, title: g[0].name, names: gNames }), paintMenu())));
     for (const e of g.length > 1 ? offered.filter((e) => !gOwn(e)) : offered) toolsView.append(btn("arrow-right", e.preinstalled ? `${e.name || new URL(e.url).hostname}: sign in` : e.name || new URL(e.url).hostname, () => ((connecting = { url: e.url, title: e.name }), paintMenu())));
-    toolsView.append(h("Built in"), l("p", "ak-tools-p", (x) => (x.textContent = "Web search finds pages, Web pages reads them, and the Browser opens them to click and fill in forms.")));
-    toolsView.append(l("div", "ak-peer", (r) => r.append(l("span", "", (x) => (x.textContent = "Web search")), l("span", "", (x) => ((x.textContent = "Always on"), (x.style.flex = "none"))))));
-    row({ name: "web", title: "Web pages", rule: tools.web, fixed: true });
-    // Browser (apps that offer it): Block (off) until the user picks another rule; the first time installs it.
-    if (tools.browser) row({ name: "browser", title: "Browser", rule: tools.browser.rule, fixed: true });
+    const custom = tools.allow === "*" || tools.allow.some((e) => e.custom);
+    if (custom || mine.length) toolsView.append(h("Your MCP servers"));
+    for (const m of mine) row(m);
+    if (custom)
+      toolsView.append(l("form", "ak-tools-url", (f) => {
+        const i = l("input", "", (x) => ((x.type = "url"), (x.placeholder = "https://\u2026/mcp"), (x.required = true), x.setAttribute("aria-label", "MCP URL")));
+        f.append(i, l("button", "ak-icon-btn ak-send", (b) => ((b.type = "submit"), b.append(icon("arrow-up")), b.setAttribute("aria-label", "Connect"), (b.disabled = !!pendingAct))));
+        on(f, "submit", (e) => (e.preventDefault(), (connecting = { url: i.value.trim() }), paintMenu()));
+      }));
+    // Skills: added switched off, so the user reads one before it's on.
+    const skillsOk = tools.allow === "*" || tools.allow.some((e) => e.custom || e.skill);
+    if (skillsOk || tools.skills.length) {
+      toolsView.append(h("Skills"));
+      for (const k of tools.skills) {
+        toolsView.append(l("label", "ak-peer", (row) => {
+          const cb = l("input", "", (x) => ((x.type = "checkbox"), (x.checked = k.on), (x.disabled = !!pendingAct), x.setAttribute("aria-label", `Use the ${k.name} skill`)));
+          on(cb, "change", () => menuAct("tool", () => toolSet({ action: "skill", name: k.name, on: cb.checked })));
+          row.append(l("span", "", (x) => ((x.textContent = k.name), (x.title = k.description))), cb);
+        }));
+        toolsView.append(l("details", "ak-skill", (d) => {
+          d.open = !k.on && k.name === justAdded;
+          const acts = l("div", "ak-skill-acts");
+          if (k.url) acts.append(btn("", "Update", () => menuAct("tool", async () => (justAdded = (await toolSet({ action: "skill_update", name: k.name })).name)), "ak-opt"));
+          acts.append(btn("", "Remove", () => menuAct("tool", () => toolSet({ action: "skill_remove", name: k.name })), "ak-opt"));
+          d.append(l("summary", "", (x) => (x.textContent = k.on ? "View" : "Off \u00b7 read it, then switch it on")), l("p", "ak-tools-p", (x) => (x.textContent = k.description)), l("pre", "", (x) => (x.textContent = k.text)), acts);
+        }));
+      }
+      const addSkill = (v) => menuAct("tool", async () => (justAdded = (await toolSet(/^https:\/\//.test(v) ? { action: "skill_add", url: v } : { action: "skill_add", text: v })).name));
+      for (const e of tools.allow === "*" ? [] : tools.allow.filter((e) => e.skill && !tools.skills.some((k) => k.url === e.skill))) toolsView.append(btn("arrow-right", `Add ${e.name || "skill"}`, () => addSkill(e.skill)));
+      if (tools.allow === "*" || tools.allow.some((e) => e.custom))
+        toolsView.append(l("form", "ak-tools-url", (f) => {
+          const t = l("textarea", "", (x) => ((x.rows = 2), (x.required = true), (x.placeholder = "A SKILL.md, or its https link"), x.setAttribute("aria-label", "Skill")));
+          f.append(t, l("button", "ak-icon-btn ak-send", (b) => ((b.type = "submit"), b.append(icon("arrow-up")), b.setAttribute("aria-label", "Add skill"), (b.disabled = !!pendingAct))));
+          on(f, "submit", (e) => (e.preventDefault(), addSkill(t.value.trim())));
+        }));
+      toolsView.append(l("p", "ak-tools-p", (x) => (x.textContent = "Skills are instructions your agent follows. Only add ones you trust.")));
+    }
     // Home connection: the Browser through the user's own computer (a Tailscale exit node), which LinkedIn needs.
     if (tools.browser && tools.browser.rule !== "block") {
       toolsView.append(h("Home connection"));
@@ -576,15 +613,6 @@
           l("div", "ak-tools-url", (w) => w.append(exit)), form([key], "Turn on the home connection", () => toolSet({ action: "egress", on: true, key: key.value, exit: exit.value })));
       }
     }
-    const custom = tools.allow === "*" || tools.allow.some((e) => e.custom);
-    if (custom || mine.length) toolsView.append(h("Your MCP servers"));
-    for (const m of mine) row(m);
-    if (custom)
-      toolsView.append(l("form", "ak-tools-url", (f) => {
-        const i = l("input", "", (x) => ((x.type = "url"), (x.placeholder = "https://\u2026/mcp"), (x.required = true), x.setAttribute("aria-label", "MCP URL")));
-        f.append(i, l("button", "ak-icon-btn ak-send", (b) => ((b.type = "submit"), b.append(icon("arrow-up")), b.setAttribute("aria-label", "Connect"), (b.disabled = !!pendingAct))));
-        on(f, "submit", (e) => (e.preventDefault(), (connecting = { url: i.value.trim() }), paintMenu()));
-      }));
     // Schedules: made in the chat (the agent asks first); here, what's set, Pause and Delete.
     if (tools.schedulesOk !== false || tools.schedules?.length) {
       toolsView.append(h("Schedules"));
@@ -596,33 +624,6 @@
         }));
       if (!tools.schedules?.length) toolsView.append(l("p", "ak-tools-p", (x) => (x.textContent = "Ask your agent to do something on a schedule, e.g. \u201cevery weekday at 9, check my messages\u201d.")));
     }
-    // Skills: added switched off, so the user reads one before it's on.
-    const skillsOk = tools.allow === "*" || tools.allow.some((e) => e.custom || e.skill);
-    if (!skillsOk && !tools.skills.length) return;
-    toolsView.append(h("Skills"));
-    for (const k of tools.skills) {
-      toolsView.append(l("label", "ak-peer", (row) => {
-        const cb = l("input", "", (x) => ((x.type = "checkbox"), (x.checked = k.on), (x.disabled = !!pendingAct), x.setAttribute("aria-label", `Use the ${k.name} skill`)));
-        on(cb, "change", () => menuAct("tool", () => toolSet({ action: "skill", name: k.name, on: cb.checked })));
-        row.append(l("span", "", (x) => ((x.textContent = k.name), (x.title = k.description))), cb);
-      }));
-      toolsView.append(l("details", "ak-skill", (d) => {
-        d.open = !k.on && k.name === justAdded;
-        const acts = l("div", "ak-skill-acts");
-        if (k.url) acts.append(btn("", "Update", () => menuAct("tool", async () => (justAdded = (await toolSet({ action: "skill_update", name: k.name })).name)), "ak-opt"));
-        acts.append(btn("", "Remove", () => menuAct("tool", () => toolSet({ action: "skill_remove", name: k.name })), "ak-opt"));
-        d.append(l("summary", "", (x) => (x.textContent = k.on ? "View" : "Off \u00b7 read it, then switch it on")), l("p", "ak-tools-p", (x) => (x.textContent = k.description)), l("pre", "", (x) => (x.textContent = k.text)), acts);
-      }));
-    }
-    const addSkill = (v) => menuAct("tool", async () => (justAdded = (await toolSet(/^https:\/\//.test(v) ? { action: "skill_add", url: v } : { action: "skill_add", text: v })).name));
-    for (const e of tools.allow === "*" ? [] : tools.allow.filter((e) => e.skill && !tools.skills.some((k) => k.url === e.skill))) toolsView.append(btn("arrow-right", `Add ${e.name || "skill"}`, () => addSkill(e.skill)));
-    if (tools.allow === "*" || tools.allow.some((e) => e.custom))
-      toolsView.append(l("form", "ak-tools-url", (f) => {
-        const t = l("textarea", "", (x) => ((x.rows = 2), (x.required = true), (x.placeholder = "A SKILL.md, or its https link"), x.setAttribute("aria-label", "Skill")));
-        f.append(t, l("button", "ak-icon-btn ak-send", (b) => ((b.type = "submit"), b.append(icon("arrow-up")), b.setAttribute("aria-label", "Add skill"), (b.disabled = !!pendingAct))));
-        on(f, "submit", (e) => (e.preventDefault(), addSkill(t.value.trim())));
-      }));
-    toolsView.append(l("p", "ak-tools-p", (x) => (x.textContent = "Skills are instructions your agent follows. Only add ones you trust.")));
   }
   // "Weekdays 9:00", "Every day, hourly at :30", "Mon, Thu 8:00, 18:00 (Europe/London)"
   const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
