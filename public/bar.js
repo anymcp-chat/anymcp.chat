@@ -404,6 +404,14 @@
         budgetsBox.append(l("label", "ak-peer", (row) => row.append(l("span", "", (x) => (x.textContent = label)), pick(sel))));
       }
     }
+    if (tools && "model" in tools) { // the user's pick, from the next message ("" = the app's)
+      const sel = l("select");
+      for (const [v, t] of [["", `Default${tools.modelDefault ? ` (${tools.modelDefault})` : ""}`], ["opus", "Opus"], ["sonnet", "Sonnet"], ["haiku", "Haiku"]]) sel.append(l("option", "", (o) => ((o.value = v), (o.textContent = t), (o.selected = tools.model === v))));
+      sel.disabled = !!pendingAct;
+      on(sel, "change", () => menuAct("budget", () => toolSet({ action: "model", model: sel.value })));
+      budgetsBox.append(l("div", "ak-tools-h ak-menu-h", (h) => (h.textContent = "Model")), l("p", "ak-tools-p", (p) => (p.textContent = "Used from your next message. Opus is the most capable and uses your Claude plan's limits fastest.")),
+        l("label", "ak-peer", (row) => row.append(l("span", "", (x) => (x.textContent = "Claude model")), pick(sel))));
+    }
     clear(peersBox);
     if (agent?.messages?.on)
       for (const p of agent.messages.peers)

@@ -83,7 +83,7 @@ listTools().then(({ tools }) => tools.forEach((t) => t.annotations?.readOnlyHint
 // skills: { <name>: { description, text, url, on } }: one SKILL.md each, instructions only (no shell or files to run them).
 // tools.json: { allow: [{name, url, preinstalled} | {skill, name, preinstalled} | {custom: true}] | "*", self: this Sprite's URL }, written by the service.
 const EXTRAS = path.join(HOME, "extras.json"), MCP_X = path.join(HOME, "mcp-extra.json"), ALLOW = path.join(HOME, "tools.json");
-let X = { bypass: false, web: "default", browser: "block", shell: "block", mcps: {}, skills: {}, budgets: {} }; // web: WebFetch's rule ("Web pages"); browser: the Browser's (block = off); shell: Shell & files (block = off)
+let X = { bypass: false, web: "default", browser: "block", shell: "block", model: "", mcps: {}, skills: {}, budgets: {} }; // web: WebFetch's rule ("Web pages"); browser: the Browser's (block = off); shell: Shell & files (block = off); model: the user's pick ("" = the app's)
 try { X = { ...X, ...JSON.parse(fs.readFileSync(EXTRAS, "utf8")) }; } catch {}
 const saveX = () => fs.writeFileSync(EXTRAS, JSON.stringify(X), { mode: 0o600 });
 const appTools = () => { try { return JSON.parse(fs.readFileSync(ALLOW, "utf8")); } catch { return {}; } };
@@ -260,6 +260,7 @@ const toolsInfo = () => ({
   budgets: Object.fromEntries(Object.keys(BUDGETS).map((k) => [k, { usd: budget(k), set: Object.hasOwn(X.budgets, k), default: budgetDefault(k) }])), // usd null: no cap
   web: X.web,
   shell: X.shell,
+  model: X.model, modelDefault: E.MODEL || null,
   ...(appTools().browser && { browser: { rule: X.browser, ready: browserReady(), egress: X.egress?.exit ?? null } }),
   ...(appTools().self && { redirect: `${appTools().self.replace(/\/$/, "")}/oauth/callback` }), // for a tool that needs the user's own OAuth client
   mcps: Object.entries(X.mcps).map(([name, m]) => ({ name, title: m.title, url: m.url, rule: m.rule, ...(m.auth?.dead && { signIn: true }) })),
@@ -273,7 +274,7 @@ const toolsInfo = () => ({
 async function setting(c, ask) {
   if (c.name === "browser" && !appTools().browser) throw new Error(`${E.SAAS_NAME || "This app"} doesn't offer the browser.`);
   const m = c.name === "web" ? { rule: X.web } : c.name === "browser" ? { rule: X.browser } : c.name === "shell" ? { rule: X.shell } : X.mcps[c.name];
-  const looser = c.action === "connect" || (c.action === "bypass" && c.on) || (c.action === "rule" && m && RANK[c.rule] > RANK[m.rule]) || (c.action === "skill" && c.on) || c.action === "schedule_add" || (c.action === "schedule" && c.on) || c.action === "budget"; // a cap, up or down: always the user's call
+  const looser = c.action === "connect" || (c.action === "bypass" && c.on) || (c.action === "rule" && m && RANK[c.rule] > RANK[m.rule]) || (c.action === "skill" && c.on) || c.action === "schedule_add" || (c.action === "schedule" && c.on) || c.action === "budget" || c.action === "model"; // a cap or a model, up or down: always the user's call
   if (ask && looser && !ask.confirmed.includes("settings")) throw new Error('That needs the user\'s Yes: first ask them with an options block whose first line starts with "Yes, " and ends with "(settings)" (e.g. "Yes, allow Calendar without asking (settings)") and second line is "No", then do it after their Yes.');
   if (c.action === "list") return { ok: true };
   // Skills: added (or updated) switched off, so the user reads it first; switching one on loosens.
@@ -306,6 +307,10 @@ async function setting(c, ask) {
     if (!X.egress || X.browser === "block" || !browserReady()) throw new Error("Turn on the Browser and your home connection first.");
     await egressUp(null, X.egress.exit);
     return { ok: true, ...JSON.parse(await run(process.execPath, [new URL("./browser.mjs", import.meta.url).pathname, "login"], JSON.stringify({ email: c.email, password: c.password, code: c.code }), { ANYMCP_HOME: HOME, EGRESS: "1" }).catch((e) => { throw new Error(e.message.split("\n").pop()); })) };
+  }
+  if (c.action === "model") {
+    if (!["", "opus", "sonnet", "haiku"].includes(c.model ?? "")) throw new Error('model is "opus", "sonnet", "haiku" or "" for the default.');
+    return (X.model = c.model ?? ""), saveX(), { ok: true };
   }
   if (c.action === "budget") {
     if (!Object.hasOwn(BUDGETS, c.kind)) throw new Error("kind is chat, app, people or schedule.");
@@ -481,7 +486,7 @@ function plan(confirmed, push) {
     ]),
     "--append-system-prompt", note(xs, push, br && { free: brFree, bypass: X.bypass }),
     ...(budget(budgetKind(push)) === null ? [] : ["--max-budget-usd", String(budget(budgetKind(push)))]),
-    ...(E.MODEL ? ["--model", E.MODEL] : []),
+    ...(X.model || E.MODEL ? ["--model", X.model || E.MODEL] : []),
   ];
   return { args, cfg, key: JSON.stringify([args, cfg, confirmed]) }; // a "Yes" turn never reuses a process from another
 }
