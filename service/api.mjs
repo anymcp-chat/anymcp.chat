@@ -51,9 +51,9 @@ async function fetchConfig(host) {
     ...(c.messageNudge === true && { messageNudge: true }), // the app carries messages itself and wakes the agent for each (POST /api/notify, kind "message")
     ...(httpsUrl(c.messageWebhook) && new URL(c.messageWebhook).host === host && { messageWebhook: c.messageWebhook }), // told when a user has a message waiting
     ...(httpsUrl(c.messageGate) && new URL(c.messageGate).host === host && { messageGate: c.messageGate }), // asked before each message between two users
-    // Extra tools and skills users may add (the limit): [{name, url, preinstalled} | {skill, name, preinstalled} | {custom: true}], or "*" for any.
+    // Extra tools and skills users may add (the limit): [{name, url, preinstalled, ownClient, scope} | {skill, name, preinstalled} | {custom: true}], or "*" for any.
     ...(c.tools?.allow === "*" ? { tools: "*" } : Array.isArray(c.tools?.allow) && { tools: c.tools.allow.slice(0, 30).map((e) =>
-      e?.custom === true ? { custom: true } : httpsUrl(e?.skill) ? { skill: e.skill, name: str(e.name, 40) ?? "", ...(e.preinstalled === true && { preinstalled: true }) } : httpsUrl(e?.url) ? { name: str(e.name, 40) ?? "", url: e.url, ...(e.preinstalled === true && { preinstalled: true }) } : null).filter(Boolean) }),
+      e?.custom === true ? { custom: true } : httpsUrl(e?.skill) ? { skill: e.skill, name: str(e.name, 40) ?? "", ...(e.preinstalled === true && { preinstalled: true }) } : httpsUrl(e?.url) ? { name: str(e.name, 40) ?? "", url: e.url, ...(e.preinstalled === true && { preinstalled: true }), ...(e.ownClient === true && { ownClient: true }), ...(str(e.scope, 1000) && { scope: str(e.scope, 1000) }) } : null).filter(Boolean) }),
     ...((c.agentAuto === "*" || Array.isArray(c.agentAuto)) && { agentAuto: c.agentAuto === "*" ? "*" : c.agentAuto.filter((x) => typeof x === "string").slice(0, 50) }), // Bypass's ceiling
     // Optional: a platform that already holds the user's Claude (and maybe Fly) and hands it over (POST /api/handoff).
     ...(str(c.setup?.name, 40) && httpsUrl(c.setup.url) && { setup: { name: str(c.setup.name, 40), url: c.setup.url.split("#")[0] } }),

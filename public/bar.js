@@ -515,7 +515,8 @@
       const cid = field("Client ID"), csec = field("Client secret", "password");
       toolsView.append(l("details", "ak-skill", (d) => {
         d.open = !pasted && !!tools.allow.find((e) => e.url === connecting.url)?.ownClient;
-        d.append(l("summary", "", (x) => (x.textContent = "Use my own OAuth client")), l("p", "ak-tools-p", (x) => (x.textContent = `For tools without automatic sign-in, like Google's. Make a Web application OAuth client with this redirect URI: ${tools.redirect || "(reload first)"}`)),
+        const google = /\.googleapis\.com$/.test(new URL(connecting.url).hostname);
+        d.append(l("summary", "", (x) => (x.textContent = "Use my own OAuth client")), l("p", "ak-tools-p", (x) => (x.textContent = `For tools without automatic sign-in, like Google's. ${google ? "In Google Cloud (console.cloud.google.com): enable the Gmail API, Gmail MCP API, Calendar API and Calendar MCP API; set up the OAuth consent screen (External, Testing, with you as a test user); then create a Web application OAuth client, check \"Use this client for an AI-powered agent\", and add" : "Make a Web application OAuth client with"} this redirect URI: ${tools.redirect || "(reload first)"}. Leave these empty to reuse a client you saved before.`)),
           ...[cid, csec].map((i) => l("div", "ak-tools-url", (w) => w.append(i))));
       }));
       for (const [rule, t] of [["default", "Ask me first"], ["allow", "Allow without asking"], ["block", "Block"]]) toolsView.append(btn("", t, () => connectTool({ ...connecting, ...(cid.value.trim() && { client: { id: cid.value.trim(), secret: csec.value } }) }, rule)));
@@ -529,7 +530,7 @@
         sel.setAttribute("aria-label", `What ${m.title} may do`);
         for (const [v, t] of RULES) sel.append(l("option", "", (o) => ((o.value = v), (o.textContent = t), (o.selected = m.rule === v))));
         on(sel, "change", () => menuAct("tool", () => toolSet({ action: "rule", name: m.name, rule: sel.value })));
-        row.append(l("span", "", (x) => (x.textContent = m.title)), m.signIn ? btn("", "Sign in", (e) => (e.preventDefault(), connectTool({ url: m.url, title: m.title }, m.rule)), "ak-opt") : pick(sel),
+        row.append(l("span", "", (x) => (x.textContent = m.title)), m.signIn ? btn("", "Sign in", (e) => (e.preventDefault(), Array.isArray(tools.allow) && tools.allow.some((a) => a.url === m.url && a.ownClient) ? ((connecting = { url: m.url, title: m.title }), paintMenu()) : connectTool({ url: m.url, title: m.title }, m.rule)), "ak-opt") : pick(sel),
           ...(m.fixed ? [] : [l("button", "ak-tools-x", (b) => ((b.type = "button"), b.append(icon("trash", 16)), b.setAttribute("aria-label", `Disconnect ${m.title}`), on(b, "click", (e) => (e.preventDefault(), menuAct("tool", () => toolSet({ action: "disconnect", name: m.name }))))))]));
       }));
     if (!tools.mcps.length) toolsView.append(l("p", "ak-tools-p", (x) => (x.textContent = "No tools connected yet.")));

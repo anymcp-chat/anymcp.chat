@@ -200,6 +200,7 @@ async function connect(url, title, rule = "default", client) {
   const name = old ?? slug(title || new URL(url).hostname.replace(/^(www|mcp|api)\./, "").split(".")[0]);
   const own = X.mcps[old]?.auth?.own;
   if (!client?.id && own) client = { id: X.mcps[old].auth.client, secret: X.mcps[old].auth.secret }; // signing in again
+  if (!client?.id && (appTools().allow ?? []).find?.((e) => e?.url === url)?.ownClient) throw new Error("This tool needs your own OAuth client: add its ID and secret under \"Use my own OAuth client\" in Tools & skills.");
   try {
     if (client?.id || (await getJson(prUrl(new URL(url))))?.authorization_servers?.length) throw Object.assign(new Error("sign-in"), { status: 401, auth: "" });
     const { server } = await listTools(url, null); // no token: never the app's own
