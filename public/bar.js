@@ -509,7 +509,7 @@
         );
       // Before connecting: what it means, and how its edits run.
       const pasted = !Array.isArray(tools.allow) || !tools.allow.some((e) => e.url === connecting.url);
-      toolsView.append(l("p", "ak-tools-p", (x) => (x.textContent = `${location.hostname} can use your agent, so it will also be able to use ${connecting.title || "this tool"}.${pasted ? " This server sees everything your agent sends it. Only connect servers you trust." : ""} How should its edits run?`)));
+      toolsView.append(l("p", "ak-tools-p", (x) => (x.textContent = `${location.hostname} can use your agent, so it will also be able to use ${connecting.names || connecting.title || "this tool"}.${pasted ? " This server sees everything your agent sends it. Only connect servers you trust." : ""} How should its edits run?`)));
       // A tool whose sign-in has no app registration (Google's Gmail and Calendar) takes the user's own OAuth client.
       // Kept in connecting, so a repaint (coming back from Google Cloud) doesn't empty them; "new-password" so the browser doesn't fill a saved login in.
       const field = (ph, k, type = "text") => l("input", "", (x) => ((x.type = type), (x.placeholder = ph), (x.autocomplete = type === "password" ? "new-password" : "off"), (x.name = k), (x.value = connecting[k] ?? ""), x.setAttribute("data-1p-ignore", ""), x.setAttribute("data-lpignore", "true"), x.setAttribute("aria-label", ph), on(x, "input", () => (connecting[k] = x.value))));
@@ -568,7 +568,10 @@
     }
     const offered = tools.allow === "*" ? [] : tools.allow.filter((e) => e.url && !tools.mcps.some((m) => m.url === e.url));
     if (offered.length || tools.allow === "*" || tools.allow.some((e) => e.custom)) toolsView.append(h("Connect a tool"));
-    for (const e of offered) toolsView.append(btn("arrow-right", e.preinstalled ? `${e.name || new URL(e.url).hostname}: sign in` : e.name || new URL(e.url).hostname, () => ((connecting = { url: e.url, title: e.name }), paintMenu())));
+    // The app's Google tools with the user's own client share one sign-in (the runtime connects them all): one entry for them.
+    const gOwn = (e) => e.ownClient && /\.googleapis\.com$/.test(new URL(e.url).hostname), g = offered.filter(gOwn), gNames = g.map((e) => e.name || new URL(e.url).hostname).join(" and ");
+    if (g.length > 1) toolsView.append(btn("arrow-right", `${gNames}: sign in`, () => ((connecting = { url: g[0].url, title: g[0].name, names: gNames }), paintMenu())));
+    for (const e of g.length > 1 ? offered.filter((e) => !gOwn(e)) : offered) toolsView.append(btn("arrow-right", e.preinstalled ? `${e.name || new URL(e.url).hostname}: sign in` : e.name || new URL(e.url).hostname, () => ((connecting = { url: e.url, title: e.name }), paintMenu())));
     if (tools.allow === "*" || tools.allow.some((e) => e.custom))
       toolsView.append(l("form", "ak-tools-url", (f) => {
         const i = l("input", "", (x) => ((x.type = "url"), (x.placeholder = "https://\u2026/mcp"), (x.required = true), x.setAttribute("aria-label", "MCP URL")));
@@ -628,7 +631,7 @@
     menuAct("tool", async () => {
       const r = await toolSet({ action: "connect", url: c.url, title: c.title, rule, ...(c.client && { client: c.client }) });
       if (r.authUrl && !/^https:\/\//i.test(r.authUrl)) throw new Error("That tool's sign-in isn't an https link."); // it comes from the tool's server
-      connecting = r.authUrl ? { url: c.url, title: c.title || r.name, authUrl: r.authUrl } : null; // the client secret isn't kept here
+      connecting = r.authUrl ? { url: c.url, title: c.names || c.title || r.name, authUrl: r.authUrl } : null; // the client secret isn't kept here
     });
   }
   async function push(v) {
