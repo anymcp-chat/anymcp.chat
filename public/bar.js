@@ -511,8 +511,9 @@
       const pasted = !Array.isArray(tools.allow) || !tools.allow.some((e) => e.url === connecting.url);
       toolsView.append(l("p", "ak-tools-p", (x) => (x.textContent = `${location.hostname} can use your agent, so it will also be able to use ${connecting.title || "this tool"}.${pasted ? " This server sees everything your agent sends it. Only connect servers you trust." : ""} How should its edits run?`)));
       // A tool whose sign-in has no app registration (Google's Gmail and Calendar) takes the user's own OAuth client.
-      const field = (ph, type = "text") => l("input", "", (x) => ((x.type = type), (x.placeholder = ph), (x.autocomplete = "off"), x.setAttribute("aria-label", ph)));
-      const cid = field("Client ID"), csec = field("Client secret", "password");
+      // Kept in connecting, so a repaint (coming back from Google Cloud) doesn't empty them; "new-password" so the browser doesn't fill a saved login in.
+      const field = (ph, k, type = "text") => l("input", "", (x) => ((x.type = type), (x.placeholder = ph), (x.autocomplete = type === "password" ? "new-password" : "off"), (x.name = k), (x.value = connecting[k] ?? ""), x.setAttribute("data-1p-ignore", ""), x.setAttribute("data-lpignore", "true"), x.setAttribute("aria-label", ph), on(x, "input", () => (connecting[k] = x.value))));
+      const cid = field("Client ID", "cid"), csec = field("Client secret", "csec", "password");
       toolsView.append(l("details", "ak-skill", (d) => {
         const google = /\.googleapis\.com$/.test(new URL(connecting.url).hostname), gHas = google && tools.mcps.some((m) => /\.googleapis\.com$/.test(new URL(m.url).hostname)); // its client is saved already
         d.open = !pasted && !gHas && !!tools.allow.find((e) => e.url === connecting.url)?.ownClient;
