@@ -624,7 +624,7 @@ function attach(res) {
   res.on("close", () => (clearInterval(ping), job?.subs.delete(res)));
 }
 async function startJob(text, images, push) {
-  const j = (job = { frames: [], subs: new Set(), done: false });
+  const j = (job = { frames: [], subs: new Set(), done: false, at: Date.now() });
   if (state.schedules?.length) reportDue(); // again each turn: a report that failed when the schedule was made would leave it never woken
   cancelled = false;
   const send = (f) => (j.frames.push(f), j.subs.forEach((r) => frame(r, f)));
@@ -788,7 +788,7 @@ http
         const end = Math.min(Number(url.searchParams.get("before")) || state.history.length, state.history.length);
         const start = Math.max(0, end - 40);
         const queued = (state.pending ?? []).filter((m) => m.kind === "user").map((m) => ({ text: m.text }));
-        return json(res, 200, { history: state.history.slice(start, end), start, busy: busy(), queued });
+        return json(res, 200, { history: state.history.slice(start, end), start, busy: busy(), ...(busy() && { ms: Date.now() - job.at }), queued }); // ms: how long the running turn has run, so a reload keeps its clock
       }
       // The Tools view: the app's list, the user's connected tools and their rules, Bypass. POST: one change (the user's tap).
       if (req.method === "GET" && url.pathname === "/tools") return json(res, 200, toolsInfo());

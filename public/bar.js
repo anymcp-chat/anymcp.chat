@@ -1443,7 +1443,7 @@
       if (j.queued) queue = [...j.queued.map((q) => ({ ...q, sent: true })), ...queue.filter((m) => !m.sent)];
       connErr = "";
       loaded = true;
-      if (j.busy) return void attach(); // a turn from before (or another tab) is running: replay it and follow it
+      if (j.busy) return void attach(j.ms); // a turn from before (or another tab) is running: replay it and follow it
       if (job.resync) {
         busy = false;
         const last = history[history.length - 1];
@@ -1456,9 +1456,9 @@
     loaded = true;
     render();
   }
-  async function attach() {
+  async function attach(ms = 0) {
     busy = true;
-    job = { phase: "streaming", startedAt: Date.now(), line: "", text: "", parts: [], tools: [] };
+    job = { phase: "streaming", startedAt: Date.now() - ms, line: "", text: "", parts: [], tools: [] };
     render();
     awake();
     const end = await call(agent.url, "/stream").then((r) => (r.ok ? consume(r) : null)).catch(() => null);
