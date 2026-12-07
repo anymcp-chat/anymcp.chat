@@ -528,7 +528,7 @@
       for (const [rule, t] of [["default", "Ask me first"], ["allow", "Allow without asking"], ["block", "Block"]]) toolsView.append(btn("", t, () => connectTool({ ...connecting, ...(cid.value.trim() && { client: { id: cid.value.trim(), secret: csec.value } }) }, rule)));
       return void toolsView.append(btn("x", "Cancel", () => ((connecting = null), paintMenu())));
     }
-    // Built in (always there), then the app's own tools (connected or to sign in to), then MCP servers the user added.
+    // The app's own tools first (connected or to sign in to), then Built in (always there), then MCP servers the user added.
     const row = (m) => toolsView.append(l("label", "ak-peer", (row) => {
       const sel = l("select");
       sel.setAttribute("aria-label", `What ${m.title} may do`);
@@ -537,6 +537,14 @@
       row.append(l("span", "", (x) => (x.textContent = m.title)), m.signIn ? btn("", "Sign in", (e) => (e.preventDefault(), Array.isArray(tools.allow) && tools.allow.some((a) => a.url === m.url && a.ownClient) ? ((connecting = { url: m.url, title: m.title }), paintMenu()) : connectTool({ url: m.url, title: m.title }, m.rule)), "ak-opt") : pick(sel),
         ...(m.fixed ? [] : [l("button", "ak-tools-x", (b) => ((b.type = "button"), b.append(icon("trash", 16)), b.setAttribute("aria-label", `Disconnect ${m.title}`), on(b, "click", (e) => (e.preventDefault(), menuAct("tool", () => toolSet({ action: "disconnect", name: m.name }))))))]));
     }));
+    const isListed = (u) => Array.isArray(tools.allow) && tools.allow.some((e) => e.url === u), mine = tools.mcps.filter((m) => !isListed(m.url));
+    const offered = tools.allow === "*" ? [] : tools.allow.filter((e) => e.url && !tools.mcps.some((m) => m.url === e.url));
+    if (offered.length || tools.mcps.length > mine.length) toolsView.append(h(`From ${location.hostname}`));
+    for (const m of tools.mcps.filter((m) => isListed(m.url))) row(m);
+    // The app's Google tools with the user's own client share one sign-in (the runtime connects them all): one entry for them.
+    const gOwn = (e) => e.ownClient && /\.googleapis\.com$/.test(new URL(e.url).hostname), g = offered.filter(gOwn), gNames = g.map((e) => e.name || new URL(e.url).hostname).join(" and ");
+    if (g.length > 1) toolsView.append(btn("arrow-right", `${gNames}: sign in`, () => ((connecting = { url: g[0].url, title: g[0].name, names: gNames }), paintMenu())));
+    for (const e of g.length > 1 ? offered.filter((e) => !gOwn(e)) : offered) toolsView.append(btn("arrow-right", e.preinstalled ? `${e.name || new URL(e.url).hostname}: sign in` : e.name || new URL(e.url).hostname, () => ((connecting = { url: e.url, title: e.name }), paintMenu())));
     toolsView.append(h("Built in"), l("p", "ak-tools-p", (x) => (x.textContent = "Web search finds pages, Web pages reads them, and the Browser opens them to click and fill in forms.")));
     toolsView.append(l("div", "ak-peer", (r) => r.append(l("span", "", (x) => (x.textContent = "Web search")), l("span", "", (x) => ((x.textContent = "Always on"), (x.style.flex = "none"))))));
     row({ name: "web", title: "Web pages", rule: tools.web, fixed: true });
@@ -568,14 +576,6 @@
           l("div", "ak-tools-url", (w) => w.append(exit)), form([key], "Turn on the home connection", () => toolSet({ action: "egress", on: true, key: key.value, exit: exit.value })));
       }
     }
-    const isListed = (u) => Array.isArray(tools.allow) && tools.allow.some((e) => e.url === u), mine = tools.mcps.filter((m) => !isListed(m.url));
-    const offered = tools.allow === "*" ? [] : tools.allow.filter((e) => e.url && !tools.mcps.some((m) => m.url === e.url));
-    if (offered.length || tools.mcps.length > mine.length) toolsView.append(h(`From ${location.hostname}`));
-    for (const m of tools.mcps.filter((m) => isListed(m.url))) row(m);
-    // The app's Google tools with the user's own client share one sign-in (the runtime connects them all): one entry for them.
-    const gOwn = (e) => e.ownClient && /\.googleapis\.com$/.test(new URL(e.url).hostname), g = offered.filter(gOwn), gNames = g.map((e) => e.name || new URL(e.url).hostname).join(" and ");
-    if (g.length > 1) toolsView.append(btn("arrow-right", `${gNames}: sign in`, () => ((connecting = { url: g[0].url, title: g[0].name, names: gNames }), paintMenu())));
-    for (const e of g.length > 1 ? offered.filter((e) => !gOwn(e)) : offered) toolsView.append(btn("arrow-right", e.preinstalled ? `${e.name || new URL(e.url).hostname}: sign in` : e.name || new URL(e.url).hostname, () => ((connecting = { url: e.url, title: e.name }), paintMenu())));
     const custom = tools.allow === "*" || tools.allow.some((e) => e.custom);
     if (custom || mine.length) toolsView.append(h("Your MCP servers"));
     for (const m of mine) row(m);
