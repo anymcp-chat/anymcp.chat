@@ -192,6 +192,8 @@ const signIns = new Map(); // state -> { name, title, url, rule, meta, client, s
 // client: the user's own OAuth client {id, secret}, for a tool whose sign-in has no registration (Google's MCPs). A tool that
 // publishes OAuth metadata always gets sign-in, even if it answers tools/list without a token (Google's do).
 const prUrl = (u) => `${u.origin}/.well-known/oauth-protected-resource${u.pathname === "/" ? "" : u.pathname}`;
+// The app's Google tools with the user's own client (Gmail, Calendar): one client and one sign-in for all of them.
+const googleOwn = (url) => { const a = appTools().allow, g = Array.isArray(a) ? a.filter((e) => e?.ownClient && URL.canParse(e.url) && /\.googleapis\.com$/.test(new URL(e.url).hostname)) : []; return g.some((e) => e.url === url) ? g : []; };
 async function connect(url, title, rule = "default", client) {
   if (!/^https:\/\//.test(url ?? "") || !URL.canParse(url)) throw new Error("Give an https MCP URL.");
   if (!allows(url)) throw new Error(`${E.SAAS_NAME || "This app"} doesn't allow that tool${new URL(url).origin === new URL(E.MCP_URL).origin ? ": its tools are already yours here" : ""}.`);
@@ -200,6 +202,8 @@ async function connect(url, title, rule = "default", client) {
   const name = old ?? slug(title || new URL(url).hostname.replace(/^(www|mcp|api)\./, "").split(".")[0]);
   const own = X.mcps[old]?.auth?.own;
   if (!client?.id && own) client = { id: X.mcps[old].auth.client, secret: X.mcps[old].auth.secret }; // signing in again
+  const sib = googleOwn(url), saved = !client?.id && Object.values(X.mcps).find((m) => m.auth?.own && sib.some((e) => e.url === m.url));
+  if (saved) client = { id: saved.auth.client, secret: saved.auth.secret }; // the client they gave for another Google tool
   if (!client?.id && (appTools().allow ?? []).find?.((e) => e?.url === url)?.ownClient) throw new Error("This tool needs your own OAuth client: add its ID and secret under \"Use my own OAuth client\" in Tools & skills.");
   try {
     if (client?.id || (await getJson(prUrl(new URL(url))))?.authorization_servers?.length) throw Object.assign(new Error("sign-in"), { status: 401, auth: "" });
@@ -223,8 +227,9 @@ async function connect(url, title, rule = "default", client) {
     if (!reg.client_id) throw new Error("That tool refused the sign-in registration.");
     const state = b64u(crypto.randomBytes(24)), verifier = b64u(crypto.randomBytes(32));
     for (const [k, v] of signIns) if (Date.now() - v.at > 600e3) signIns.delete(k);
-    signIns.set(state, { name, title: title || name, url, rule: X.mcps[old]?.rule ?? rule, meta, client: reg.client_id, secret: reg.client_secret, own: reg.own, verifier, redirect, resource: pr.resource || url, at: Date.now() });
-    const listedScope = (appTools().allow ?? []).find?.((e) => e?.url === url)?.scope; // the app's narrower scopes for a tool, e.g. Google's
+    signIns.set(state, { name, title: title || name, url, rule: X.mcps[old]?.rule ?? rule, meta, client: reg.client_id, secret: reg.client_secret, own: reg.own, verifier, redirect, resource: pr.resource || url, sib: sib.map((e) => ({ url: e.url, name: e.name })), at: Date.now() });
+    const listedScope = sib.length ? [...new Set(sib.flatMap((e) => String(e.scope ?? "").split(/\s+/)).filter(Boolean))].join(" ") || undefined // all the Google tools' scopes, in one consent
+      : (appTools().allow ?? []).find?.((e) => e?.url === url)?.scope; // the app's narrower scopes for a tool
     const google = new URL(meta.authorization_endpoint).hostname === "accounts.google.com"; // a refresh token only with these
     const q = new URLSearchParams({ response_type: "code", client_id: reg.client_id, redirect_uri: redirect, code_challenge: b64u(crypto.createHash("sha256").update(verifier).digest()), code_challenge_method: "S256", state, resource: pr.resource || url, ...(listedScope ? { scope: listedScope } : pr.scopes_supported?.length && { scope: pr.scopes_supported.join(" ") }), ...(google && { access_type: "offline", prompt: "consent" }) });
     return { authUrl: `${meta.authorization_endpoint}?${q}`, name };
@@ -238,6 +243,12 @@ async function oauthCallback(q) {
   const d = await postForm(p.meta.token_endpoint, { grant_type: "authorization_code", code: q.get("code"), redirect_uri: p.redirect, client_id: p.client, client_secret: p.secret, code_verifier: p.verifier, resource: p.resource });
   const m = (X.mcps[p.name] = { url: p.url, title: p.title, rule: p.rule, ...(!listed(p.url) && { custom: true }), auth: tokens(d, { token: p.meta.token_endpoint, client: p.client, secret: p.secret, resource: p.resource, own: p.own }) });
   await relist(m).catch(() => {});
+  for (const e of p.sib ?? []) { // the other Google tools, connected with the same sign-in, each keeping its own rule
+    if (e.url === p.url) continue;
+    const n = Object.entries(X.mcps).find(([, x]) => x.url === e.url)?.[0] ?? slug(e.name || new URL(e.url).hostname.split(".")[0]);
+    X.mcps[n] = { url: e.url, title: X.mcps[n]?.title ?? (e.name || n), rule: X.mcps[n]?.rule ?? "default", auth: { ...m.auth, resource: e.url } };
+    await relist(X.mcps[n]).catch(() => {});
+  }
   saveX();
   return p.title;
 }
