@@ -314,8 +314,9 @@ async function setting(c, ask) {
   }
   if (c.action === "budget") {
     if (!Object.hasOwn(BUDGETS, c.kind)) throw new Error("kind is chat, app, people or schedule.");
-    if (c.usd === undefined || c.usd === "default") delete X.budgets[c.kind];
-    else if (c.usd === null || (typeof c.usd === "number" && c.usd >= 0.05 && c.usd <= 50)) X.budgets[c.kind] = c.usd === null ? null : Math.round(c.usd * 100) / 100;
+    const usd = c.usd === "null" ? null : typeof c.usd === "string" && c.usd.trim() && c.usd !== "default" ? Number(c.usd.replace(/^\$/, "")) : c.usd; // the agent's tool may send "10" or "null" as text
+    if (usd === undefined || usd === "default") delete X.budgets[c.kind];
+    else if (usd === null || (usd >= 0.05 && usd <= 50)) X.budgets[c.kind] = usd === null ? null : Math.round(usd * 100) / 100;
     else throw new Error("usd is $0.05 to $50, null for no cap, or \"default\".");
     return saveX(), { ok: true };
   }
