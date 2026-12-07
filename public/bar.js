@@ -551,7 +551,7 @@
     if (g.length > 1) toolsView.append(btn("arrow-right", `${gNames}: sign in`, () => ((connecting = { url: g[0].url, title: g[0].name, names: gNames }), paintMenu())));
     for (const e of g.length > 1 ? offered.filter((e) => !gOwn(e)) : offered) toolsView.append(btn("arrow-right", e.preinstalled ? `${e.name || new URL(e.url).hostname}: sign in` : e.name || new URL(e.url).hostname, () => ((connecting = { url: e.url, title: e.name }), paintMenu())));
     const custom = tools.allow === "*" || tools.allow.some((e) => e.custom);
-    if (custom || mine.length) toolsView.append(h("Your MCP servers"));
+    if (custom || mine.length) toolsView.append(h("Custom MCP connections"));
     for (const m of mine) row(m);
     if (custom)
       toolsView.append(l("form", "ak-tools-url", (f) => {
