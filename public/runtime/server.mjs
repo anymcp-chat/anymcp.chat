@@ -309,8 +309,8 @@ async function setting(c, ask) {
     return { ok: true, ...JSON.parse(await run(process.execPath, [new URL("./browser.mjs", import.meta.url).pathname, "login"], JSON.stringify({ email: c.email, password: c.password, code: c.code }), { ANYMCP_HOME: HOME, EGRESS: "1" }).catch((e) => { throw new Error(e.message.split("\n").pop()); })) };
   }
   if (c.action === "model") {
-    if (!["", "opus", "sonnet", "haiku"].includes(c.model ?? "")) throw new Error('model is "opus", "sonnet", "haiku" or "" for the default.');
-    return (X.model = c.model ?? ""), saveX(), { ok: true };
+    if (!["", "opus", "sonnet", "haiku"].includes(c.model)) throw new Error('Give model: "opus", "sonnet", "haiku" or "" for the default.'); // missing: an error, not a silent reset to the default
+    return (X.model = c.model), saveX(), { ok: true };
   }
   if (c.action === "budget") {
     if (!Object.hasOwn(BUDGETS, c.kind)) throw new Error("kind is chat, app, people or schedule.");
