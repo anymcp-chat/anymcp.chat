@@ -383,7 +383,7 @@
       if (k === "tools") b.style.display = tools && (tools.browser || tools.allow === "*" || tools.allow.length || tools.mcps.length || tools.skills.length || tools.schedules?.length) ? "" : "none";
       avail[k] = b.style.display !== "none";
       if (toolsOpen || (k !== "perms" && permsOpen !== PERMS.includes(k))) b.style.display = "none"; // each view shows only its own items
-      b.append(pendingAct === k ? l("div", "ak-spin ak-menu-spin") : icon(check && v ? "check" : ic, 16), l("span", "", (s) => (s.textContent = pendingAct === k ? busyLabel : k === "off" && offArmed ? "Tap again to turn off" : k === "tools" ? `${label} (${(tools?.mcps.length ?? 0) + (tools?.skills.length ?? 0)})` : k === "perms" && !permsOpen && tools?.bypass ? `${label} \u00b7 Bypass on` : label)));
+      b.append(pendingAct === k ? l("div", "ak-spin ak-menu-spin") : icon(check && v ? "check" : ic, 16), l("span", "", (s) => (s.textContent = pendingAct === k ? busyLabel : k === "off" && offArmed ? "Tap again to turn off" : k === "tools" ? `${label} (${tools ? 1 + (tools.web !== "block") + (!!tools.browser && tools.browser.rule !== "block") + tools.mcps.length + tools.skills.length : 0})` : k === "perms" && !permsOpen && tools?.bypass ? `${label} \u00b7 Bypass on` : label)));
       b.disabled = pendingAct !== null || (k === "stop" && !busy);
     }
     for (const [h, ks] of heads) show(h, permsOpen && ks.some((k) => avail[k]));
