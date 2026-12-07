@@ -337,7 +337,7 @@
     messages: ["x", "Let other agents message mine", "Saving\u2026", `Other ${location.hostname} users' agents can message yours. Each new one asks you first, and you choose what your agent may do for each.`],
     agentMsgs: ["x", "Let my agent handle messages from other users", "Saving\u2026", `Your agent reads the messages other users send you and may draft replies. Off, they wait for you in ${location.hostname} and your agent never runs on them.`],
     actNudge: ["x", "Act for me on other users' messages", "Saving\u2026", "On a message from another user, your agent uses your tools and skills as you've set them, replies and books without asking, and tells you what it did. Only if you trust everyone who can message you there."],
-    off: ["trash", "Turn off", "Turning off\u2026", "Delete your agent's computer, this chat and its Claude sign-in."],
+    off: ["trash", "Turn off", "Turning off\u2026", "Delete your agent's computer, this chat and every sign-in (Claude and your tools)."],
   };
   const items = Object.fromEntries(Object.entries(ITEMS).map(([k, [ic, label, , tip]]) => [k, item(ic, label, tip)]));
   const peersBox = l("div"); // agents that messaged this one: a level each (the switch's list)
@@ -345,7 +345,8 @@
   const toolsView = l("div", "ak-tools"); // the Tools view: replaces the menu's items until Back
   const rules = [l("div", "ak-menu-rule"), l("div", "ak-menu-rule")]; // actions | settings | Turn off
   const menuErr = l("p", "ak-tools-p ak-menu-err", (x) => x.setAttribute("role", "alert")); // a failed action, where the open menu shows it (the composer's note is behind it)
-  menu.append(menuId, menuErr, ...Object.values(items), toolsView);
+  const offWarn = l("p", "ak-tools-p ak-menu-err", (x) => ((x.textContent = "This deletes your conversation history and every tool you signed in to, Claude included. Turning it back on starts from scratch."), x.setAttribute("role", "alert"))); // shown while Turn off is armed
+  menu.append(menuId, menuErr, ...Object.values(items), offWarn, toolsView);
   items.agentMsgs.after(peersBox);
   items.actNudge.after(budgetsBox);
   items.tools.before(rules[0]), items.off.before(rules[1]);
@@ -365,7 +366,7 @@
   show(overlay, false);
 
   function paintMenu() {
-    show(menuId, !toolsOpen && !permsOpen), show(peersBox, permsOpen), show(budgetsBox, permsOpen && !!tools?.budgets), rules.forEach((r) => show(r, !toolsOpen && !permsOpen)), show(toolsView, toolsOpen);
+    show(menuId, !toolsOpen && !permsOpen), show(peersBox, permsOpen), show(budgetsBox, permsOpen && !!tools?.budgets), rules.forEach((r) => show(r, !toolsOpen && !permsOpen)), show(toolsView, toolsOpen), show(offWarn, offArmed && !toolsOpen && !permsOpen);
     if (toolsOpen) paintTools();
     const avail = {}; // each item's own rule, before the view hides the other view's items
     for (const [k, b] of Object.entries(items)) {
