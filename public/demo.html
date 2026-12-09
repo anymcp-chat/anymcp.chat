@@ -9,7 +9,7 @@
 <style>
 body{margin:0;font:16px/1.6 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#17171c;background:#fff}
 main{max-width:1100px;margin:0 auto;padding:40px 24px}
-h1{font-size:28px;letter-spacing:-.02em;margin:0 0 6px}
+h1{font-size:28px;line-height:1.2;letter-spacing:-.02em;margin:0 0 10px}
 p{color:#55555e;margin:0 0 24px}
 iframe{display:block;width:100%;height:640px;border:1px solid #e7e5e1;border-radius:14px}
 .page{padding:36px 40px}
@@ -46,7 +46,7 @@ import { render, grey, MS, frameStyles } from "/runtime/canvas.mjs";
 const mode = new URLSearchParams(location.search).get("frame");
 if (mode === "live") location.replace("/studio");
 else if (mode === null) {
-  document.body.innerHTML = '<main><h1>The real bar on a scripted run</h1><p>Attach a photo, and the agent art-directs it into a pop-art print, step by step. No sign-in, nothing is saved, until you try it.</p><iframe src="/demo?frame" title="Demo: the anymcp.chat bar art-directing a pop-art print"></iframe></main>';
+  document.body.innerHTML = '<main><a class="back" href="/">← anymcp.chat</a><h1>Watch an agent make pop art</h1><p>This is the real anymcp.chat bar, on a scripted run: the agent crops a photo, cuts it out, colours it and critiques its own work. Then try it on your own photo, free, with no sign-in.</p><iframe src="/demo?frame" title="Demo: the anymcp.chat bar art-directing a pop-art print"></iframe></main>';
   const w = Object.assign(document.createElement("script"), { src: "https://ak-anymcp-chat-b5dxn.sprites.app/widget.js", defer: true });
   Object.assign(w.dataset, { site: "anymcp-chat", accent: "rainbow", summon: "signed-out" });
   document.body.append(w);
