@@ -83,8 +83,8 @@ for (const size of Object.keys(SIZES)) {
     if (!(await page.locator(".ak-overlay[data-open=true]").count())) await page.locator(".ak-mini, .ak-pill").first().click();
     await page.locator(".ak-overlay[data-open=true]").getByText("Paint a little fox").waitFor();
     await page.locator(".ak-overlay[data-open=true]").getByText("Done: a fox sitting").waitFor({ timeout: 20e3 });
-    // the demo's draw painted the canvas: the moon's yellow at (24, 7)
-    assert.deepEqual(await page.evaluate(() => [...document.getElementById("c").getContext("2d").getImageData(24, 7, 1, 1).data]), [255, 210, 63, 255]);
+    // the demo's draw painted the canvas: the moon's cream at (30, 9)
+    assert.deepEqual(await page.evaluate(() => [...document.getElementById("c").getContext("2d").getImageData(30, 9, 1, 1).data]), [255, 244, 194, 255]);
     await finish(t, `${size}-demo`);
   });
 
