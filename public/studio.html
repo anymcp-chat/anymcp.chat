@@ -230,9 +230,9 @@ async function upload(file, slot = 0) {
 }
 const say = (s) => ($("link").textContent = s);
 
-// Save: the share sheet on phones ("Save Image" puts it in Photos), a download elsewhere.
+// Save: the share sheet on phones ("Save Image" puts it in Photos), a download on laptops (whose browsers can share files too, but Downloads is what people expect).
 const blob = (type, q) => new Promise((ok) => cv.toBlob(ok, type, q));
-const canShareFiles = !!navigator.canShare?.({ files: [new File([""], "x.png", { type: "image/png" })] });
+const canShareFiles = matchMedia("(pointer: coarse)").matches && !!navigator.canShare?.({ files: [new File([""], "x.png", { type: "image/png" })] });
 $("save").onclick = async () => {
   if (making) return say("Making the GIF, a few seconds… then tap Save again.");
   say("");
@@ -257,7 +257,7 @@ $("share").onclick = async () => {
     localStorage.setItem(PIECES, JSON.stringify([{ id: d.id, key: d.key, at: Date.now() }, ...mine()]));
     list();
     $("link").innerHTML = 'Your link: <a href="/p/' + d.id + '">' + d.url.replace(/^https:\/\//, "") + "</a>";
-    if (navigator.share) await navigator.share({ url: d.url, title: "Pop art by my Claude", text: "My photo as a pop-art print, art-directed by my Claude" }).catch(() => {});
+    if (navigator.share) await navigator.share({ url: d.url, title: "Pop art made with Claude", text: "My photo as a pop-art print, art-directed by Claude" }).catch(() => {});
     else await navigator.clipboard?.writeText(d.url).then(() => $("link").append(" (copied)"), () => {});
   } catch (e) { say(e.message); }
   b.disabled = false;
