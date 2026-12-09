@@ -32,7 +32,7 @@
 //   doesn't within 10 s, the panel says so, with a link to data-offer-href (e.g. the app's settings). preventDefault() = the host takes it from there.
 // It fires anymcp:status {on, url (the agent's, for an app whose own routes run there), setup, offered, push, pushAuto, bypass, messages, messagesAgent, messagesAct, unread, budgets: {chat, app, people,
 // schedule} (each run's cap in USD, null = no cap; budgets is null until the agent's settings load), budgetsSet: [the kinds the user set]} after each check, and anymcp:changed {tool} when a write
-// tool succeeded (refresh what's on screen), and anymcp:attach {file} when the user attaches a photo (the page may use it too). Shares the page with other bars per agentbar.md v0.1.
+// tool succeeded (refresh what's on screen), and anymcp:attach {file} when the user attaches a photo (the page may use it too), and anymcp:out when an agent on the app's Claude has spent what the app covers. Shares the page with other bars per agentbar.md v0.1.
 // Look and behaviour follow the Agent Keyboard bar (its stylesheet, minus login/sandbox/notes).
 (() => {
   const script = document.currentScript;
@@ -1610,6 +1610,7 @@
   }
   function finish(end) {
     busy = false;
+    if (end.out) dispatchEvent(new CustomEvent("anymcp:out")); // an app-paid agent that has spent what the app covers
     job = end.type === "done" ? { phase: "done", summary: head(end.text) || "Done" } : { phase: "error", message: head(end.error) || "Something went wrong" };
     settle();
     drain();

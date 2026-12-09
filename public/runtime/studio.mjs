@@ -12,17 +12,26 @@ const read = (f) => { try { return JSON.parse(fs.readFileSync(path.join(DIR, f),
 const write = (f, o) => { fs.mkdirSync(DIR, { recursive: true, mode: 0o700 }); fs.writeFileSync(path.join(DIR, f + ".tmp"), JSON.stringify(o), { mode: 0o600 }); fs.renameSync(path.join(DIR, f + ".tmp"), path.join(DIR, f)); };
 // art.json: {n, style, history, rounds}; photo-<k>.json: {photo (a JPEG, or a PNG for a painted one, the agent sees; mime), lum (the grey levels the print is made of), w, h}.
 const photosOf = (art) => [...Array(art.n).keys()].map((k) => read(`photo-${k}.json`)).filter(Boolean);
-export const studio = () => { const art = read("art.json"); return art ? { photos: photosOf(art).map((p) => ({ lum: p.lum, w: p.w, h: p.h })), style: art.style } : {}; };
+export const studio = () => { const art = read("art.json"); return art ? { photos: photosOf(art).map((p) => ({ photo: p.photo, mime: p.mime, lum: p.lum, w: p.w, h: p.h })), style: art.style } : {}; };
 const B64 = /^[A-Za-z0-9+/]+=*$/;
+const badPhoto = (b, max = 4e5) => ![b?.w, b?.h].every((n) => Number.isInteger(n) && n >= 64 && n <= 512) || typeof b.lum !== "string" || !B64.test(b.lum) || Buffer.from(b.lum, "base64").length !== b.w * b.h || typeof b.photo !== "string" || !B64.test(b.photo) || b.photo.length > max;
 // A photo attached in the chat, prepared by the page (the Sprite can't decode images): it waits in the inbox
 // (inbox-<slot>.json) until the agent loads it with upload_photo. Slot 0 starts a new inbox; 1-7 join it.
 export function addPhoto(b) {
   const { w, h } = b, slot = b.slot ?? 0;
-  if (![w, h].every((n) => Number.isInteger(n) && n >= 64 && n <= 512) || typeof b.lum !== "string" || !B64.test(b.lum) || Buffer.from(b.lum, "base64").length !== w * h || typeof b.photo !== "string" || !B64.test(b.photo) || b.photo.length > 4e5)
-    throw new Error("A photo: up to 512 px a side, its grey levels and a JPEG.");
+  if (badPhoto(b)) throw new Error("A photo: up to 512 px a side, its grey levels and a JPEG.");
   if (!Number.isInteger(slot) || slot < 0 || slot >= MAX) throw new Error(`slot: 0 for a new photo, 1-${MAX - 1} for one more with it`);
   if (!slot) for (let k = 0; k < MAX; k++) fs.rmSync(path.join(DIR, `inbox-${k}.json`), { force: true });
   write(`inbox-${slot}.json`, { photo: b.photo, lum: b.lum, w, h });
+}
+// The page's copy of a studio (GET /studio) into a new Sprite's empty one: the visitor's work, carried over when their free session ended.
+export function restore(b) {
+  if (read("art.json")) throw new Error("This studio already has a print.");
+  const ps = Array.isArray(b?.photos) ? b.photos : [];
+  if (!ps.length || ps.length > MAX || ps.some((p) => badPhoto(p, 2e6) || !["image/jpeg", "image/png", undefined].includes(p.mime)) || badStyle(b.style, ps.length))
+    throw new Error("photos: 1-8 as GET /studio gives them, and their style");
+  ps.forEach((p, k) => write(`photo-${k}.json`, { photo: p.photo, mime: p.mime, lum: p.lum, w: p.w, h: p.h }));
+  write("art.json", { n: ps.length, style: b.style });
 }
 // upload_photo: the inbox into the studio, as a new set (its style starts over) or added to the current one. The page
 // may still be preparing them when the agent asks, so it waits up to 15 s.

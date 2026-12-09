@@ -638,7 +638,7 @@ const quarter = (v) => (v >= 0.25 ? Math.floor(v * 4) / 4 : Math.max(0.01, Math.
 const cap = (push) => { const b = budget(budgetKind(push)); return SESSION_USD ? Math.min(b ?? Infinity, quarter(left())) : b; };
 async function turn(text, images, send, push) {
   if (SESSION_USD) renew();
-  if (SESSION_USD && left() < 0.01) return { tools: [], error: OUT() };
+  if (SESSION_USD && left() < 0.01) return { tools: [], error: OUT(), out: true };
   const yes = unlocks(text.trim()); // the user's own words, before any context is put in front
   if (rotate(state.usage)) {
     closeLive();
@@ -657,7 +657,7 @@ async function turn(text, images, send, push) {
   const base = { tools: r.tools, ...(r.sent.length && { sent: r.sent }), ...(r.did.length && { did: r.did }), ...(r.submit && { submit: r.submit }) };
   if (cancelled) return { ...base, error: "Stopped." };
   if (r.stopped) return { ...base, error: r.stopped };
-  if (r.result?.subtype === "error_max_budget_usd" && SESSION_USD && left() < 0.25) return { ...base, error: OUT() };
+  if (r.result?.subtype === "error_max_budget_usd" && SESSION_USD && left() < 0.25) return { ...base, error: OUT(), out: true };
   if (r.result?.subtype === "error_max_budget_usd") { const k = budgetKind(push); return { ...base, error: `Stopped at your $${budget(k)} cap for ${BUDGET_NAMES[k]}. Change it in the menu.` }; }
   if (!r.result || r.result.is_error) {
     console.error("turn failed:", r.err.slice(-500));
@@ -688,7 +688,7 @@ async function startJob(text, images, push) {
   state.history.push({ role: "assistant", text: out.reply ?? "", tools: out.tools, error: out.error, ...(auto.length && { auto }), ...(out.sent && { sent: out.sent }), ...(out.submit && { submit: out.submit }), ts: Date.now() });
   save();
   j.done = true;
-  send(out.error ? { type: "error", error: out.error } : { type: "done", text: out.reply, ...(out.submit && { submit: out.submit }) });
+  send(out.error ? { type: "error", error: out.error, ...(out.out && { out: true }) } : { type: "done", text: out.reply, ...(out.submit && { submit: out.submit }) });
   j.subs.forEach((r) => r.end());
   // The turn finishes (and lands in history) even if every page went away.
   next();
@@ -849,6 +849,10 @@ http
       if (STUDIO && req.method === "GET" && url.pathname === "/studio") return json(res, 200, studio.studio());
       if (STUDIO && req.method === "POST" && url.pathname === "/studio/photo") {
         try { studio.addPhoto(await readBody(req)); } catch (e) { return json(res, 400, { error: e.message }); }
+        return json(res, 200, { ok: true });
+      }
+      if (STUDIO && req.method === "POST" && url.pathname === "/studio/restore") {
+        try { studio.restore(await readBody(req)); } catch (e) { return json(res, 400, { error: e.message }); }
         return json(res, 200, { ok: true });
       }
       if (req.method === "GET" && url.pathname === "/tools") return json(res, 200, toolsInfo());

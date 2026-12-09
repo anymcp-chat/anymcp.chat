@@ -62,7 +62,7 @@ import { STYLE, render, grey, MS, frameStyles } from "/runtime/canvas.mjs";
 // The live studio: the playground app (tenant "playground"), with an agent of the visitor's own on our Sprites and their own Claude.
 const $ = (id) => document.getElementById(id), cv = $("c"), g = cv.getContext("2d"), S = cv.width;
 cv.oncontextmenu = (e) => e.preventDefault(); // no "Save image as" on the print: Save adds the mark
-const KEY = "anymcp:playground:session", PIECES = "anymcp:pieces";
+const KEY = "anymcp:playground:session", PIECES = "anymcp:pieces", SNAP = "anymcp:playground:art"; // SNAP: a copy of the studio for this tab, put back on the next agent's Sprite
 const exp = (t) => { try { return JSON.parse(atob(t.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).exp * 1000; } catch { return 0; } };
 let tok = localStorage.getItem(KEY), art = null; // {photos: [{lum: Uint8Array, w, h}], style}
 const api = (path, init = {}) => fetch("/api/playground/" + path, { ...init, headers: { authorization: "Bearer " + tok, "content-type": "application/json" } });
@@ -205,8 +205,11 @@ function mark(g) {
 const load = async () => {
   if (!sprite) return;
   const r = await studio("").catch(() => null);
-  const d = r?.ok ? await r.json() : {};
-  if (d.photos?.length) (art = { photos: d.photos.map((p) => ({ lum: unb64(p.lum), w: p.w, h: p.h })), style: d.style }), draw();
+  const d = r?.ok ? await r.json() : {}, snap = sessionStorage.getItem(SNAP);
+  if (d.photos?.length) {
+    try { sessionStorage.setItem(SNAP, JSON.stringify(d)); } catch {} // too big for the tab's storage: it just won't carry over
+    (art = { photos: d.photos.map((p) => ({ lum: unb64(p.lum), w: p.w, h: p.h })), style: d.style }), draw();
+  } else if (r?.ok && snap && (await studio("/restore", { method: "POST", body: snap }).catch(() => null))?.ok) load(); // a new agent's empty studio: the work from the last one
 };
 
 // A photo attached in the chat (slot 0: a new one; 1-7: one more attached with it), prepared here for the agent's upload_photo:
@@ -291,6 +294,12 @@ const OWN = '<button type="button" class="go alt" id="own">Skip the queue: my ow
 let shown = null, waiting = false, qT = 0, auto = true; // auto: the first time it's off on this page, start (or queue) without a tap
 const stop = () => ((waiting = false), clearTimeout(qT));
 const own = () => (stop(), anymcp.enable(tok, "own"));
+// Past the free session ($5 spent, or the hour over): the same setup on the visitor's own accounts, and the print carries over (SNAP).
+const MORE = '<button type="button" class="go" id="more">Keep going with my own Fly and Claude</button><p>No $5 or one-hour limit: your agent runs on your own Fly.io and Claude accounts, which you pay for. Your print comes with you.</p>';
+addEventListener("anymcp:out", () => {
+  (shown = "out"), ($("try").innerHTML = "<p>You've used the $5 of free Claude.</p>" + MORE);
+  $("more").onclick = async () => { await anymcp.disable(); own(); };
+});
 function queue() {
   (waiting = true), (shown = "wait");
   $("try").innerHTML = '<p id="q" role="status">Finding you a place…</p><p>' + NOTE + "</p>";
@@ -307,13 +316,13 @@ function queue() {
 addEventListener("anymcp:status", (e) => {
   if ((e.detail.url ?? null) !== sprite) (sprite = e.detail.url ?? null), load();
   const on = e.detail.on || (e.detail.setup && e.detail.setup !== "error"), view = on ? "on" : waiting ? "wait" : "off";
-  if (view === shown) return;
+  if (view === shown || (on && shown === "out")) return; // "out": the free agent is still on, but spent
   if (on) stop();
   if (view === "off" && auto && !e.detail.setup) return (auto = false), queue(); // later (turned off, the hour over): a tap
   auto = false;
   shown = view;
-  $("try").innerHTML = on ? '<p>Attach a photo in the chat (or ask your agent to paint one), then ask it: “Make a four-panel grid”, “Comic book, with a POW”, “Louder colours”.</p>' : '<button type="button" class="go" id="on">Start free</button><p>' + NOTE + "</p>";
-  if (!on) $("on").onclick = queue;
+  $("try").innerHTML = on ? '<p>Attach a photo in the chat (or ask your agent to paint one), then ask it: “Make a four-panel grid”, “Comic book, with a POW”, “Louder colours”.</p>' : (art ? MORE : "") + '<button type="button" class="go' + (art ? " alt" : "") + '" id="on">' + (art ? "Start another free session" : "Start free") + "</button><p>" + NOTE + "</p>";
+  if (!on) ($("on").onclick = queue), art && ($("more").onclick = own);
 });
 (async () => {
   if (!tok || exp(tok) < Date.now() + 60e3) {
