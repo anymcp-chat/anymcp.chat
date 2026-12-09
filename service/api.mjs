@@ -1155,12 +1155,12 @@ async function handle(req, env, cors, waitUntil) {
     try {
       let flow = await get(env, "flows", k);
       if (!ok) {
-        if ((flow?.source === "ak" || flow?.reconnect) && flow.step !== "install") await put(env, "flows", k, null);
-        else if (flow && !flow.source && !flow.reconnect && !agent) { // Cancel during the user's own setup: its half-made Sprite goes too
-          if (flow.sprite && (flow.assertion || flow.tenant === PG))
-            await (await api(flow)).remove(flow.sprite).catch((e) => (e.status === 404 ? null : console.error("cancel setup:", flow.sprite, e.message)));
-          await put(env, "flows", k, null);
-        }
+        // Cancel while turning on a new agent (own or a provider's setup): its half-made Sprite goes too. A Fly sign-in
+        // again or a Claude switch leaves the agent that's on as it was.
+        const fresh = flow && !flow.reconnect && !flow.update && !agent;
+        if (fresh && flow.sprite && (flow.assertion || flow.fly || flow.tenant === PG))
+          await (await api(flow)).remove(flow.sprite).catch((e) => (e.status === 404 ? null : console.error("cancel setup:", flow.sprite, e.message)));
+        if (fresh || flow?.source === "ak" || flow?.reconnect) await put(env, "flows", k, null);
         return send(200, { flow: null }, cors);
       }
       if (flow?.update && !agent) await put(env, "flows", k, (flow = null)); // the agent was turned off meanwhile
