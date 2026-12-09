@@ -73,10 +73,10 @@ const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 const b64 = (b) => { let s = ""; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(s); };
 
 // The print's frames (one, or a loop), then a looping GIF of them for Save, made ahead so the share sheet opens on the tap.
-let gen = 0, timer = 0, anim = null, making = false;
+let gen = 0, timer = 0, anim = null, making = false, frames = [];
 async function draw() {
-  const my = ++gen, styles = matchMedia("(prefers-reduced-motion: reduce)").matches ? [art.style] : frameStyles(art.style), frames = []; // reduced motion: a still
-  clearInterval(timer), (anim = null), (making = false);
+  const my = ++gen, styles = matchMedia("(prefers-reduced-motion: reduce)").matches ? [art.style] : frameStyles(art.style); // reduced motion: a still
+  clearInterval(timer), (anim = null), (making = false), (frames = []);
   $("save").textContent = styles.length > 1 ? "Save GIF" : "Save image";
   for (const st of styles) {
     frames.push(new ImageData(render(art.photos, st, S), S));
@@ -227,7 +227,15 @@ $("share").onclick = async () => {
   b.disabled = true, say("Making your link…");
   try {
     const jpeg = b64(new Uint8Array(await (await blob("image/jpeg", 0.88)).arrayBuffer()));
-    const r = await api("share", { method: "POST", body: JSON.stringify({ jpeg }) }), d = await r.json().catch(() => ({}));
+    // A moving print also goes as a looping GIF (720 px, no mark, as the page shows it); the JPEG stays for link previews and Save.
+    let moving = null;
+    if (frames.length > 1 && (making || anim)) {
+      const c = Object.assign(document.createElement("canvas"), { width: 720, height: 720 }), x = c.getContext("2d", { willReadFrequently: true });
+      const shots = frames.map((f) => (paint(f), x.drawImage(cv, 0, 0, 720, 720), x.getImageData(0, 0, 720, 720).data));
+      const bytes = await gif(shots, 720, MS[art.style.motion], () => false);
+      if (bytes.length < 9e5) moving = b64(bytes); // a busier one stays a still: a row holds about 2 MB
+    }
+    const r = await api("share", { method: "POST", body: JSON.stringify({ jpeg, gif: moving }) }), d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d.error || "Couldn't make a link.");
     localStorage.setItem(PIECES, JSON.stringify([{ id: d.id, key: d.key, at: Date.now() }, ...mine()]));
     list();
