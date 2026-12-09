@@ -64,8 +64,6 @@ if (mode === null) {
   const NOTE = "Your agent runs on a Sprite in our Fly.io account for 24 hours, with your own Claude. Your Claude sign-in is saved as a connector in our Fly account that only your Sprite can use, and it's deleted when you turn the agent off or after 24 hours.";
   const bar = Object.assign(document.createElement("script"), { src: "/bar.js" });
   if (!live) {
-    tryEl.innerHTML = '<button type="button" class="go" id="go">Try it</button><p>' + NOTE + '</p>';
-    document.getElementById("go").onclick = () => top.location.assign("/demo?frame=live"); // full screen, not inside the landing page's frame
     addEventListener("anymcp:changed", (e) => paint(e.detail.rows ?? EMPTY));
     Object.assign(bar.dataset, { demo: "", tenant: "demo", accent: "rainbow" });
     bar.onload = () => {
