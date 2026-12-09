@@ -524,9 +524,21 @@ function closeLive(signal = "SIGTERM") {
   live = null;
 }
 
-// Rotation, as Agent Keyboard: a fresh conversation past 150k tokens of context, or after an hour idle past 60k;
-// it starts with the last few messages quoted. A turn stops past 300k, or at 20 identical tool calls in a row.
+// Past 150k tokens of context, or after an hour idle past 60k (its cache gone, every turn would re-read it all): the
+// session is compacted in place (the CLI's /compact), so the agent keeps a summary of the whole chat. If that fails, a fresh
+// conversation that starts with the last few messages quoted. A turn stops past 300k, or at 20 identical tool calls in a row.
 const rotate = (u) => u && (u.ctx > 150_000 || (Date.now() - u.at > 3600e3 && u.ctx > 60_000));
+// true once the CLI reports its compact_boundary ("Not enough messages to compact" succeeds without one).
+const compact = () => new Promise((resolve) => {
+  const { MCP_TOKEN, ...env } = E;
+  const c = spawn("claude", ["-p", "--resume", state.session, "--output-format", "stream-json", "--verbose", "--settings", '{"cleanupPeriodDays":3650}',
+    ...(X.model || E.MODEL ? ["--model", X.model || E.MODEL] : []), "/compact"], { cwd: WORK, env, stdio: ["ignore", "pipe", "ignore"] });
+  let done = false, tail = "";
+  const t = setTimeout(() => c.kill("SIGKILL"), 300e3);
+  c.stdout.on("data", (d) => (done ||= /"subtype":"compact_boundary"/.test((tail = tail.slice(-100) + d)))); // the tail: a line split across chunks
+  c.on("error", () => {}); // "close" follows
+  c.on("close", () => (clearTimeout(t), resolve(done)));
+});
 const handoff = (h) => {
   const recent = h.filter((m) => m.text?.trim()).slice(-6);
   return recent.length ? `Earlier in this chat (for context)\n${recent.map((m) => `${m.role}: ${JSON.stringify(m.text.slice(0, 500))}`).join("\n")}\nEnd of earlier context.\n\n` : "";
@@ -611,8 +623,10 @@ async function turn(text, images, send, push) {
   const yes = unlocks(text.trim()); // the user's own words, before any context is put in front
   if (rotate(state.usage)) {
     closeLive();
-    text = handoff(state.history.slice(0, -1)) + text;
-    Object.assign(state, { session: null, usage: null });
+    send({ type: "tool", name: "Summarising the chat so far" });
+    if (!(state.session && (await compact()))) Object.assign(state, { session: null }), (text = handoff(state.history.slice(0, -1)) + text);
+    state.usage = null;
+    if (cancelled) return { tools: [], error: "Stopped." };
   }
   await prep().catch((e) => console.error("extra tools:", e.message));
   let r = await runTurn(text, images, send, push, yes);
