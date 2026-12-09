@@ -11,7 +11,7 @@ import { chromium } from "playwright";
 const ROOT = new URL("../public/", import.meta.url).pathname;
 const AXE = "https://cdn.jsdelivr.net/npm/axe-core@4.10.3/axe.min.js";
 const SIZES = { phone: { width: 390, height: 844 }, desktop: { width: 1280, height: 800 } };
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".md": "text/markdown", ".txt": "text/plain" };
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".md": "text/markdown", ".txt": "text/plain" };
 const SHOTS = process.env.SHOTS;
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 
@@ -82,9 +82,9 @@ for (const size of Object.keys(SIZES)) {
     const { page } = t;
     if (!(await page.locator(".ak-overlay[data-open=true]").count())) await page.locator(".ak-mini, .ak-pill").first().click();
     await page.locator(".ak-overlay[data-open=true]").getByText("Paint a little fox").waitFor();
-    await page.locator(".ak-overlay[data-open=true]").getByText("Done: a fox sitting").waitFor({ timeout: 20e3 });
-    // the demo's draw painted the canvas: the moon's cream at (30, 9)
-    assert.deepEqual(await page.evaluate(() => [...document.getElementById("c").getContext("2d").getImageData(30, 9, 1, 1).data]), [255, 244, 194, 255]);
+    await page.locator(".ak-overlay[data-open=true]").getByText("Done: a fox in the grass").waitFor({ timeout: 20e3 });
+    // the demo's draw painted the canvas: the moon's cream at pixel (30, 9), 8 px each in the 512 px print (no shade there)
+    assert.deepEqual(await page.evaluate(() => [...document.getElementById("c").getContext("2d").getImageData(244, 76, 1, 1).data]), [255, 244, 194, 255]);
     await finish(t, `${size}-demo`);
   });
 

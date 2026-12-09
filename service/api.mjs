@@ -9,6 +9,7 @@
 import { mint, pollClaim, register, sprites } from "./fly.mjs";
 import { WAIT, claudeConnection, claudeLoginStart, claudeLoginSubmit, claudeLoginUrl, claudeLoginWhy } from "./claude.mjs";
 import { verifier } from "../public/runtime/jwt.mjs";
+import { halftone } from "../public/canvas.mjs";
 
 const RUNTIME = ["server.mjs", "jwt.mjs", "agents.mjs", "browser.mjs"];
 const now = () => Date.now();
@@ -847,7 +848,7 @@ async function drainInbox(env, agent) {
   if (left.length) await inboxed(env, k, (ys) => [[...left, ...ys], null]);
 }
 
-// ---- the playground (tenant "playground"): anymcp.chat's own demo app, a 64×64 pixel canvas ----
+// ---- the playground (tenant "playground"): anymcp.chat's own demo app, a 64×64 halftone canvas ----
 // Visitors get a session here (POST /api/playground/session, no sign-up) and an agent on a Sprite in our own Sprites 2 org
 // (SPRITES2_TOKEN), with their own Claude: its sign-in becomes a connector in our org that only their Sprite (its label) may use.
 // Sprites, connectors and canvases go after 24 h (the tick, and each new session); at most PG_MAX Sprites at once.
@@ -855,9 +856,9 @@ const PG = "playground", PG_AUD = "anymcp-playground", PG_MAX = 20, PG_TTL = DAY
 let pgEnv = null; // this request's env (tenantOf and creds have no env of their own)
 const pgCreds = () => ({ sprites_api: "https://api.sprites.dev/v1", sprites_token: pgEnv.SPRITES2_TOKEN, beta: true });
 const pgTenant = () => ({
-  name: "Pixel canvas", mcpUrl: `${base(pgEnv)}/api/playground/mcp`, mcpName: "canvas", jwksUrl: `${base(pgEnv)}/.well-known/jwks.json`,
+  name: "Halftone canvas", mcpUrl: `${base(pgEnv)}/api/playground/mcp`, mcpName: "canvas", jwksUrl: `${base(pgEnv)}/.well-known/jwks.json`,
   iss: base(pgEnv), aud: PG_AUD, origins: [base(pgEnv)], confirm: [], model: "opus", budgets: { chat: 5 }, schedules: false, // opus: the visitor's own Claude, and far better at spatial work
-  instructions: "You paint on the user's 64×64 pixel canvas with the canvas tools. Look at it first (get_canvas), then paint the whole picture in one draw of 64 full rows, as a careful pixel artist would: a clear silhouette with a dark outline, light from one side with two or three shades per colour (the palette has ramps: skin g d h i j, greys 1 l 2 k 0, reds n b 3 m, greens q 6 7 p, blues s 8 t 9, browns u c v), a simple background that sets the subject off, and the subject filling most of the canvas. From a photo, keep what makes it recognisable (hair shape, glasses, clothes, pose, colours) and crop to the subject. Then look at the picture get_canvas returns, compare it with what was asked (or the photo), and fix what reads wrong: proportions, the face, colours, edges. Repeat once or twice. Keep replies to a sentence or two.",
+  instructions: "You paint on the user's 64×64 canvas, printed as a pop-art halftone (think Warhol, Lichtenstein): bold flat colours, with light and shadow as ink dots over them. Look at it first (get_canvas). Paint the colours in one draw of 64 full rows: a clear silhouette with a dark outline, bold flat colours (one per area, maybe a highlight; leave the modelling to the shade), a simple background that sets the subject off, and the subject filling most of the canvas. Then shade it in one shade call of 64 full rows of digits: light from one side, 0 where it hits, rising a step at a time (1, 2, 3…) over a few pixels into the shadows, 6-9 only for the deepest ones, and some shade on the background too (a vignette, a cast shadow). Round forms get round gradients. From a photo, keep what makes it recognisable (hair shape, glasses, clothes, pose, colours) and crop to the subject. Then look at the picture get_canvas returns, compare it with what was asked (or the photo), and fix what reads wrong: proportions, the face, colours, the light. Repeat once or twice. Keep replies to a sentence or two.",
 });
 // Egress: the runtime's download and the canvas MCP (this deploy), and Claude (its sign-in; the model goes through the gateway).
 const pgRules = (env) => [new URL(base(env)).host, "api.sprites.dev", "*.anthropic.com", "claude.ai", "*.claude.ai", "claude.com", "*.claude.com"].map((domain) => ({ domain, action: "allow" }));
@@ -877,33 +878,33 @@ async function pgSweep(env) {
   for (const a of agents) if (!live.has(a.sprite)) await put(env, "agents", a.key, null);
   await env.DB.prepare("DELETE FROM flows WHERE key LIKE 'canvas:%' AND lock < ?").bind(now() - PG_TTL - 3600e3).run(); // lock: its last write
 }
-// The canvas: 64 rows of 64 characters, one per pixel: 0-v from the palette, "." empty. (Canvases from before, 32×32, read as empty.)
-const PALETTE = { 0: "#1b1b1f", 1: "#ffffff", 2: "#8a8f98", 3: "#e23b3b", 4: "#ff8a3d", 5: "#ffd23f", 6: "#3ddc84", 7: "#1f7a4d", 8: "#3fa7ff", 9: "#1d3b8f", a: "#a77bff", b: "#ff6fb5", c: "#8b5a2b", d: "#f2c9a0", e: "#6ee7e7", f: "#5a2d82",
-  g: "#ffe3c8", h: "#d99a6c", i: "#a8653f", j: "#6b3d24", k: "#4a4e57", l: "#c8ccd4", m: "#8f1f2b", n: "#ffc4c4", o: "#fff4c2",
-  p: "#4f5f1f", q: "#a8efb9", r: "#1f8a8a", s: "#b5dcff", t: "#4f6fd0", u: "#d8b27a", v: "#3e2414" };
+// The canvas: 64 rows of 64 characters, one per pixel: 0-v from the palette (canvas.mjs), "." empty, and the same of 0-9, the
+// halftone shade over them. (Canvases from before: 32×32 read as empty, no shade as 0.)
 const NAMES = "0 ink, 1 white, 2 grey, 3 red, 4 orange, 5 yellow, 6 green, 7 dark green, 8 blue, 9 navy, a purple, b pink, c brown, d sand, e cyan, f plum, g pale skin, h tan skin, i brown skin, j deep skin, k dark grey, l light grey, m maroon, n light pink, o cream, p olive, q mint, r teal, s light blue, t mid blue, u khaki, v dark brown";
-const N = 64, EMPTY = Array(N).fill(".".repeat(N)), PX = /^[0-9a-v.]$/;
-const canvasOf = async (env, sub) => { const r = (await get(env, "flows", `canvas:${sub}`))?.rows; return r?.length === N ? r : EMPTY; };
-const saveCanvas = async (env, sub, rows) => {
-  await put(env, "flows", `canvas:${sub}`, { rows });
+const N = 64, EMPTY = Array(N).fill(".".repeat(N)), FLAT = Array(N).fill("0".repeat(N)), PX = /^[0-9a-v.]$/, SH = /^[0-9.]$/;
+const canvasOf = async (env, sub) => {
+  const d = await get(env, "flows", `canvas:${sub}`);
+  return d?.rows?.length === N ? { rows: d.rows, shade: d.shade?.length === N ? d.shade : FLAT } : { rows: EMPTY, shade: FLAT };
+};
+const saveCanvas = async (env, sub, rows, shade) => {
+  await put(env, "flows", `canvas:${sub}`, { rows, shade });
   await env.DB.prepare("UPDATE flows SET lock = ? WHERE key = ?").bind(now(), `canvas:${sub}`).run();
 };
 const TOOLS = [
-  { name: "get_canvas", description: `The canvas: 64 rows of 64 characters, top to bottom (each a pixel: ${NAMES}; "." is empty), and a picture of it, so you can see how it looks.`, inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } },
+  { name: "get_canvas", description: `The canvas: 64 rows of 64 characters, top to bottom (each a pixel: ${NAMES}; "." is empty), then its 64 shade rows (0-9), and a picture of the halftone print, so you can see how it looks.`, inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } },
   { name: "draw", description: `Paint pixels: rows of characters (${NAMES}), stamped with their top-left at x, y (0 to 63). "." leaves a pixel as it is. 64 full rows at 0, 0 paints the whole canvas.`,
     inputSchema: { type: "object", properties: { rows: { type: "array", items: { type: "string", maxLength: 64 }, maxItems: 64 }, x: { type: "integer", minimum: 0, maximum: 63 }, y: { type: "integer", minimum: 0, maximum: 63 } }, required: ["rows"] } },
-  { name: "clear", description: `Fill the whole canvas with one color (${NAMES}), or empty it with ".".`, inputSchema: { type: "object", properties: { color: { type: "string", pattern: "^[0-9a-v.]$" } } } },
+  { name: "shade", description: `Light and shadow, printed as ink dots over the colours: rows of digits, 0 (no dots, full light) to 9 (nearly solid ink), stamped with their top-left at x, y (0 to 63). "." leaves a pixel's shade as it is. The print smooths between neighbouring pixels, so steps of 1 over a few pixels read as a soft gradient. 64 full rows at 0, 0 shades the whole canvas.`,
+    inputSchema: { type: "object", properties: { rows: { type: "array", items: { type: "string", maxLength: 64 }, maxItems: 64 }, x: { type: "integer", minimum: 0, maximum: 63 }, y: { type: "integer", minimum: 0, maximum: 63 } }, required: ["rows"] } },
+  { name: "clear", description: `Fill the whole canvas with one color (${NAMES}), or empty it with ".". Its shade goes back to 0.`, inputSchema: { type: "object", properties: { color: { type: "string", pattern: "^[0-9a-v.]$" } } } },
 ];
 const text = (s, isError) => ({ content: [{ type: "text", text: s }], ...(isError && { isError: true }) });
-// The canvas as a 256×256 PNG (4 px per pixel, empty as white), so the agent sees what it painted: no dependencies, zlib from CompressionStream.
+// The halftone print as a 256×256 PNG, so the agent sees what it painted: no dependencies, zlib from CompressionStream.
 const CRC = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
 const crc32 = (b) => { let c = ~0; for (const x of b) c = CRC[(c ^ x) & 255] ^ (c >>> 8); return ~c >>> 0; };
-async function canvasPng(rows) {
-  const S = 4, W = N * S, raw = new Uint8Array(W * (W * 3 + 1));
-  for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
-    const hex = PALETTE[rows[(y / S) | 0][(x / S) | 0]] ?? "#ffffff", o = y * (W * 3 + 1) + 1 + x * 3;
-    for (let i = 0; i < 3; i++) raw[o + i] = parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16);
-  }
+async function canvasPng({ rows, shade }) {
+  const W = 256, px = halftone(rows, shade, W), raw = new Uint8Array(W * (W * 3 + 1));
+  for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) raw.set(px.subarray((y * W + x) * 4, (y * W + x) * 4 + 3), y * (W * 3 + 1) + 1 + x * 3);
   const z = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream("deflate"))).arrayBuffer());
   const chunk = (type, data) => {
     const b = new Uint8Array(12 + data.length), v = new DataView(b.buffer);
@@ -920,23 +921,24 @@ async function canvasPng(rows) {
 }
 async function canvasTool(env, sub, name, a = {}) {
   if (name === "get_canvas") {
-    const rows = await canvasOf(env, sub);
-    return { content: [{ type: "text", text: rows.join("\n") }, { type: "image", data: await canvasPng(rows), mimeType: "image/png" }] };
+    const cv = await canvasOf(env, sub);
+    return { content: [{ type: "text", text: `${cv.rows.join("\n")}\n\nShade:\n${cv.shade.join("\n")}` }, { type: "image", data: await canvasPng(cv), mimeType: "image/png" }] };
   }
   if (name === "clear") {
     const c = a.color ?? ".";
     if (!PX.test(c)) return text("color must be one of 0-9, a-v or .", true);
-    await saveCanvas(env, sub, Array(N).fill(c.repeat(N)));
+    await saveCanvas(env, sub, Array(N).fill(c.repeat(N)), FLAT);
     return text("Cleared.");
   }
-  if (name === "draw") {
-    const x = a.x ?? 0, y = a.y ?? 0;
-    if (!Array.isArray(a.rows) || !a.rows.length || a.rows.length > N || a.rows.some((r) => typeof r !== "string" || r.length > N || ![...r].every((ch) => PX.test(ch)))) return text("rows: up to 64 strings of up to 64 characters, each 0-9, a-v or .", true);
+  if (name === "draw" || name === "shade") { // the same stamp, on the colours or on the shade
+    const x = a.x ?? 0, y = a.y ?? 0, ok = name === "draw" ? PX : SH;
+    if (!Array.isArray(a.rows) || !a.rows.length || a.rows.length > N || a.rows.some((r) => typeof r !== "string" || r.length > N || ![...r].every((ch) => ok.test(ch)))) return text(`rows: up to 64 strings of up to 64 characters, each ${name === "draw" ? "0-9, a-v" : "0-9"} or .`, true);
     if (![x, y].every((n) => Number.isInteger(n) && n >= 0 && n < N)) return text("x and y are 0 to 63", true);
-    const px = (await canvasOf(env, sub)).map((r) => [...r]);
-    a.rows.forEach((r, j) => [...r].forEach((ch, i) => ch !== "." && y + j < N && x + i < N && (px[y + j][x + i] = ch)));
-    await saveCanvas(env, sub, px.map((r) => r.join("")));
-    return text("Painted.");
+    const cv = await canvasOf(env, sub), layer = (name === "draw" ? cv.rows : cv.shade).map((r) => [...r]);
+    a.rows.forEach((r, j) => [...r].forEach((ch, i) => ch !== "." && y + j < N && x + i < N && (layer[y + j][x + i] = ch)));
+    const done = layer.map((r) => r.join(""));
+    await saveCanvas(env, sub, name === "draw" ? done : cv.rows, name === "draw" ? cv.shade : done);
+    return text(name === "draw" ? "Painted." : "Shaded.");
   }
   return text(`unknown tool ${name}`, true);
 }
@@ -954,13 +956,13 @@ async function playground(req, env, waitUntil) {
   }
   const c = await verify(pgTenant(), (req.headers.get("authorization") ?? "").replace(/^Bearer /i, ""));
   if (!c) return send(401, { error: "unauthorized" });
-  if (path === "/api/playground/canvas") return send(200, { rows: await canvasOf(env, c.sub), palette: PALETTE });
+  if (path === "/api/playground/canvas") return send(200, await canvasOf(env, c.sub));
   if (path !== "/api/playground/mcp") return send(404, { error: "not found" });
   if (req.method !== "POST") return send(405, { error: "Use POST." });
   const m = await body(req);
   if (m.id === undefined) return new Response(null, { status: 202 }); // a notification
   const ok = (result) => send(200, { jsonrpc: "2.0", id: m.id, result });
-  if (m.method === "initialize") return ok({ protocolVersion: m.params?.protocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "pixel-canvas", version: "1" } });
+  if (m.method === "initialize") return ok({ protocolVersion: m.params?.protocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "halftone-canvas", version: "2" } });
   if (m.method === "ping") return ok({});
   if (m.method === "tools/list") return ok({ tools: TOOLS });
   if (m.method === "tools/call") return ok(await canvasTool(env, c.sub, m.params?.name, m.params?.arguments));
