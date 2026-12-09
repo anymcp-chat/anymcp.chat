@@ -313,7 +313,17 @@ function queue() {
   };
   tick();
 }
+// The visitor's ID (a token in this browser): a new one, or the same one back; with an agent on their own Fly and Claude, renewed for a year, so it stays theirs until they turn it off.
+async function session() {
+  const r = await fetch("/api/playground/session", { method: "POST", ...(tok && exp(tok) > Date.now() + 60e3 && { headers: { authorization: "Bearer " + tok } }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || "The studio isn't available right now.");
+  localStorage.setItem(KEY, (tok = j.token));
+}
+let wasOn = false;
 addEventListener("anymcp:status", (e) => {
+  if (e.detail.on && !wasOn) session().catch(() => {}); // an agent that just came on: its year starts now if it's on their own accounts
+  wasOn = !!e.detail.on;
   if ((e.detail.url ?? null) !== sprite) (sprite = e.detail.url ?? null), load();
   const on = e.detail.on || (e.detail.setup && e.detail.setup !== "error"), view = on ? "on" : waiting ? "wait" : "off";
   if (view === shown || (on && shown === "out")) return; // "out": the free agent is still on, but spent
@@ -325,12 +335,7 @@ addEventListener("anymcp:status", (e) => {
   if (!on) art ? ($("more").onclick = own) : ($("on").onclick = queue);
 });
 (async () => {
-  if (!tok || exp(tok) < Date.now() + 60e3) {
-    const r = await fetch("/api/playground/session", { method: "POST" });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.error || "The studio isn't available right now.");
-    localStorage.setItem(KEY, (tok = j.token));
-  }
+  await session();
   window.anymcp = { token: async () => tok };
   const bar = Object.assign(document.createElement("script"), { src: "/bar.js" });
   Object.assign(bar.dataset, { tenant: "playground", accent: "rainbow" });

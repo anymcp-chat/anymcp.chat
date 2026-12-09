@@ -1016,6 +1016,9 @@ async function playground(req, env, waitUntil) {
   await init(env.DB);
   if (path === "/api/playground/session") {
     if (req.method !== "POST") return send(405, { error: "Use POST." });
+    // A visitor whose agent is on their own Fly and Claude keeps their ID until they turn it off: a year, renewed on each visit.
+    const old = (req.headers.get("authorization") ?? "").replace(/^Bearer /i, ""), was = old && (await verify(pgTenant(), old));
+    if (was) { const mine = await get(env, "agents", `${PG}:${was.sub}`); return send(200, { token: mine?.sprite && !mine.hosted ? await signed(env, null, { iss: base(env), aud: PG_AUD, sub: was.sub, email: was.email }, 365 * DAY / 1000) : old }); }
     if (await limited(env, `session:${req.headers.get("cf-connecting-ip") ?? "unknown"}`, 60)) return send(429, { error: "Too many tries from this network in the last hour. Try again later." });
     waitUntil?.(pgSweep(env).catch((e) => console.error("playground sweep:", e.message)));
     const sub = `pg-${hex(8)}`; // a day and an hour: a free session (an hour) fits, and an agent on the visitor's own Fly keeps its page a day
