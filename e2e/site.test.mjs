@@ -77,14 +77,15 @@ for (const size of Object.keys(SIZES)) {
     await finish(t, `${size}-landing`);
   });
 
-  test(`${size}: the bar's scripted demo paints the canvas`, async () => {
+  test(`${size}: the bar's scripted demo makes a print`, async () => {
     const t = await open(size, "/demo?frame");
     const { page } = t;
-    if (!(await page.locator(".ak-overlay[data-open=true]").count())) await page.locator(".ak-mini, .ak-pill").first().click();
-    await page.locator(".ak-overlay[data-open=true]").getByText("Paint a little fox").waitFor();
-    await page.locator(".ak-overlay[data-open=true]").getByText("Done: a fox in the grass").waitFor({ timeout: 20e3 });
-    // the demo's draw painted the canvas: the moon's cream at pixel (30, 9), 8 px each in the 512 px print (no shade there)
-    assert.deepEqual(await page.evaluate(() => [...document.getElementById("c").getContext("2d").getImageData(244, 76, 1, 1).data]), [255, 244, 194, 255]);
+    // the demo opens its panel itself: open it only if it stays shut
+    await page.locator(".ak-overlay[data-open=true]").waitFor({ timeout: 3000 }).catch(() => page.locator(".ak-mini, .ak-pill").first().click());
+    await page.locator(".ak-overlay[data-open=true]").getByText("Make my dog a pop-art print").waitFor();
+    await page.locator(".ak-overlay[data-open=true]").getByText(/^Done\. I cut him out/).waitFor({ timeout: 30e3 });
+    // the demo's steps painted the print: the paper's yellow (#ffd23f) at the corner, where the cut-out left no dots
+    assert.deepEqual(await page.evaluate(() => [...document.getElementById("c").getContext("2d").getImageData(4, 4, 1, 1).data]), [255, 210, 63, 255]);
     await finish(t, `${size}-demo`);
   });
 
@@ -93,6 +94,13 @@ for (const size of Object.keys(SIZES)) {
     await t.page.locator('iframe[title^="Demo"]').waitFor();
     assert.ok(await noSideScroll(t.page), "no sideways scroll");
     await finish(t, `${size}-demo-page`);
+  });
+
+  test(`${size}: the pop art studio opens`, async () => {
+    const t = await open(size, "/studio");
+    await t.page.getByRole("heading", { name: /Pop Art Studio/ }).waitFor();
+    assert.ok(await noSideScroll(t.page), "no sideways scroll");
+    await finish(t, `${size}-studio`);
   });
 
   test(`${size}: unknown pages are a 404 with a way home`, async () => {

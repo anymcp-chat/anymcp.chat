@@ -9,9 +9,8 @@
 import { mint, pollClaim, register, sprites } from "./fly.mjs";
 import { WAIT, claudeConnection, claudeLoginStart, claudeLoginSubmit, claudeLoginUrl, claudeLoginWhy } from "./claude.mjs";
 import { verifier } from "../public/runtime/jwt.mjs";
-import { halftone } from "../public/canvas.mjs";
 
-const RUNTIME = ["server.mjs", "jwt.mjs", "agents.mjs", "browser.mjs"];
+const RUNTIME = ["server.mjs", "jwt.mjs", "agents.mjs", "browser.mjs", "studio.mjs", "canvas.mjs"];
 const now = () => Date.now();
 const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 const b64 = (s) => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
@@ -56,6 +55,10 @@ async function fetchConfig(host) {
     ...(c.tools?.allow === "*" ? { tools: "*" } : Array.isArray(c.tools?.allow) && { tools: c.tools.allow.slice(0, 30).map((e) =>
       e?.custom === true ? { custom: true } : httpsUrl(e?.skill) ? { skill: e.skill, name: str(e.name, 40) ?? "", ...(e.preinstalled === true && { preinstalled: true }) } : httpsUrl(e?.url) ? { name: str(e.name, 40) ?? "", url: e.url, ...(e.preinstalled === true && { preinstalled: true }), ...(e.ownClient === true && { ownClient: true }), ...(str(e.scope, 1000) && { scope: str(e.scope, 1000) }) } : null).filter(Boolean) }),
     ...((c.agentAuto === "*" || Array.isArray(c.agentAuto)) && { agentAuto: c.agentAuto === "*" ? "*" : c.agentAuto.filter((x) => typeof x === "string").slice(0, 50) }), // Bypass's ceiling
+    // Optional: the app pays for its users' agents (its own Claude API key and Sprites org, registered with POST /api/hosted):
+    // usd: the most one user's agent spends, again every `days` days if set; max: users at once (a queue past it); hours: a
+    // session's length (the agent and its Sprite go after it).
+    ...(c.hosted?.usd >= 0.05 && { hosted: { usd: Math.min(100, +c.hosted.usd), ...[["days", 365], ["max", 1e4], ["hours", 720]].reduce((o, [k, hi]) => (Number.isInteger(c.hosted[k]) && c.hosted[k] >= 1 ? { ...o, [k]: Math.min(hi, c.hosted[k]) } : o), {}) } }),
     // Optional: a platform that already holds the user's Claude (and maybe Fly) and hands it over (POST /api/handoff).
     ...(str(c.setup?.name, 40) && httpsUrl(c.setup.url) && { setup: { name: str(c.setup.name, 40), url: c.setup.url.split("#")[0] } }),
   };
@@ -84,6 +87,11 @@ const init = (DB) =>
     DB.prepare("CREATE TABLE IF NOT EXISTS flows (key TEXT PRIMARY KEY, data TEXT NOT NULL, lock INTEGER NOT NULL DEFAULT 0)"),
     DB.prepare("CREATE TABLE IF NOT EXISTS hits (ip TEXT NOT NULL, at INTEGER NOT NULL)"),
     DB.prepare("CREATE TABLE IF NOT EXISTS due (key TEXT PRIMARY KEY, at INTEGER NOT NULL)"), // each agent's next scheduled run
+    // Agents on an app's own Claude (hosted; the playground's free sessions too), key "<tenant>:<sub>", and the users waiting for
+    // a place when the app has a max (service/tla/PlaygroundQueue.tla, per tenant).
+    DB.prepare("CREATE TABLE IF NOT EXISTS slots (key TEXT PRIMARY KEY, tenant TEXT NOT NULL, at INTEGER NOT NULL, ip TEXT NOT NULL DEFAULT '')"),
+    DB.prepare("CREATE TABLE IF NOT EXISTS queue (key TEXT PRIMARY KEY, tenant TEXT NOT NULL, joined INTEGER NOT NULL, seen INTEGER NOT NULL)"),
+    DB.prepare("DROP TABLE IF EXISTS pg_slots"), DB.prepare("DROP TABLE IF EXISTS pg_queue"), // their playground-only forms
     DB.prepare("CREATE INDEX IF NOT EXISTS due_at ON due (at)"), // the tick reads only what's due, soonest first
   ]).catch((e) => ((ready = null), Promise.reject(e))));
 
@@ -95,7 +103,11 @@ const key = (env) => {
 async function seal(env, obj) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const enc = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await key(env), new TextEncoder().encode(JSON.stringify(obj))));
-  return btoa(String.fromCharCode(...iv, ...enc));
+  const b = new Uint8Array(12 + enc.length);
+  b.set(iv), b.set(enc, 12);
+  let s = ""; // in chunks: a spread of a large photo's bytes overflows the stack
+  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
+  return btoa(s);
 }
 async function open(env, s) {
   const b = Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
@@ -113,10 +125,10 @@ async function put(env, table, k, value) {
 const lock = async (env, k) =>
   (await env.DB.prepare("INSERT INTO flows (key, data, lock) VALUES (?, '', ?) ON CONFLICT(key) DO UPDATE SET lock = excluded.lock WHERE flows.lock < ?").bind(k, now() + 120e3, now()).run()).meta.changes === 1;
 const unlock = (env, k) => env.DB.prepare("UPDATE flows SET lock = 0 WHERE key = ?").bind(k).run();
-async function limited(env, ip) {
+async function limited(env, ip, max = 20) { // ip: a counter of its own per prefix (session:, share:)
   await env.DB.prepare("DELETE FROM hits WHERE at < ?").bind(now() - 3600e3).run();
   await env.DB.prepare("INSERT INTO hits (ip, at) VALUES (?, ?)").bind(ip, now()).run();
-  return (await env.DB.prepare("SELECT COUNT(*) AS n FROM hits WHERE ip = ?").bind(ip).first()).n > 20;
+  return (await env.DB.prepare("SELECT COUNT(*) AS n FROM hits WHERE ip = ?").bind(ip).first()).n > max;
 }
 
 // ---- the setup flow ----
@@ -140,7 +152,6 @@ const flowView = (f) =>
     ...(f.reconnect && { reconnect: true }), // signing in to Fly again for an agent that's on // the provider's setup for an agent that's already on: only its Claude changes
     ...(f.step === "error" && { canRetry: !!f.mcpToken || !!f.update || !!f.reconnect, savedFly: !!f.assertion && f.source !== "ak" && !f.reconnect }),
     ...(f.step === "install" && { reused: !!f.reused }),
-    ...(f.tenant === PG && { only: true }), // the Claude sign-in is the only step
   };
 // An agent set up through Agent Keyboard pulls its Fly sign-in from there (x.fly: { url, key }), so reconnecting Fly on
 // Agent Keyboard reaches it. Fly rejecting a sign-in (invalid_grant, 401; not 429 or 5xx) means it's dead.
@@ -156,8 +167,11 @@ async function pull(fly, data = {}) {
 }
 // Minted tokens, per isolate, reused for 50 minutes (they last an hour): each page load's status check skips a ~0.3 s mint.
 const minted = new Map(); // fly.key or assertion -> { c, at }
+// In our Sprites 2 org: a free session, or an older one there with the visitor's own Claude sign-in (not one on their own Fly).
+const inOurs = (x) => x.tenant === PG && (x.hosted || !!x.sprite?.startsWith("ak-pg-"));
 async function creds(x) {
-  if (x.tenant === PG) return pgCreds();
+  if (inOurs(x)) return pgCreds();
+  if (x.hosted) return appCreds(x.tenant);
   const k = x.fly?.key ?? x.assertion, m = minted.get(k);
   if (m && now() - m.at < 50 * 60e3) return m.c;
   const c = await mintFor(x);
@@ -177,7 +191,7 @@ async function mintFor(x) {
   }
 }
 async function api(flow) {
-  if (flow.tenant === PG) return sprites(pgCreds()); // never kept in the flow
+  if (inOurs(flow) || flow.hosted) return sprites(await creds(flow)); // never kept in the flow
   if (!flow.creds || now() - flow.credsAt > 3600e3) Object.assign(flow, { creds: await creds(flow), credsAt: now() });
   return sprites(flow.creds);
 }
@@ -205,13 +219,15 @@ async function advance(env, flow, t) {
     }
     case "sprite": {
       const s = await api(flow);
-      if (flow.tenant === PG) { // our Sprites 2 org: labelled (the Claude connector's lock), egress to us, Claude and the Sprites API (the connector step runs on it), then the Claude sign-in
-        const sprite = await s.create(flow.sprite, { labels: [flow.sprite] }).catch((e) => (e.status === 409 ? s.get(flow.sprite) : Promise.reject(e)));
-        await s.network(flow.sprite, pgRules(env)); // the first rules cold-restart the Sprite: before anything runs on it
+      if (flow.hosted) { // on the app's own Claude, in its Sprites 2 org: labelled for its Claude connector. The playground's: ours, egress to us and Claude only
+        const pg = flow.tenant === PG, connection = pg ? env.PG_CONNECTION : (await appKey(flow.tenant))?.connection;
+        if (!connection) throw new Error(pg ? "The free sessions aren't set up here." : `${t.name} hasn't set up its Claude for agents yet.`);
+        const sprite = await s.create(flow.sprite, { labels: [flow.sprite, pg ? PG_LABEL : APP_LABEL] }).catch((e) => (e.status === 409 ? s.get(flow.sprite) : Promise.reject(e)));
+        if (pg) await s.network(flow.sprite, pgRules(env)); // the first rules cold-restart the Sprite: before anything runs on it
         await s.setPublic(flow.sprite);
-        flow.url = sprite.url.replace(/\/$/, "");
-        await claudeLoginStart(s, flow.sprite);
-        return to(flow, "claude", "starting Claude sign-in");
+        Object.assign(flow, { url: sprite.url.replace(/\/$/, ""), connection });
+        await s.exec(flow.sprite, install(env, flow, t), { timeoutMs: 30e3 });
+        return to(flow, "install", "installing your agent");
       }
       const sprite = await s.create(flow.sprite).catch((e) => (e.status === 409 ? s.get(flow.sprite) : Promise.reject(e)));
       await s.setPublic(flow.sprite); // the runtime checks every request's JWT itself
@@ -255,11 +271,6 @@ async function advance(env, flow, t) {
         return to(flow, "claude", "starting Claude sign-in", r?.error ?? "Claude sign-in took too long. Try again.");
       }
       flow.connection = r.id;
-      if (flow.tenant === PG) {
-        if (flow.child) await s.revoke(flow.child).catch((e) => console.error("playground revoke:", e.message)), (flow.child = null);
-        await s.exec(flow.sprite, install(env, flow, t), { timeoutMs: 30e3 });
-        return to(flow, "install", "installing the agent");
-      }
       const P = prefix(flow.tenant);
       await s.setPolicy(r.id, P); // shared by this app's Sprites
       // A new Claude account replaces the app's old connector (setup only runs while the app has no agent).
@@ -293,6 +304,7 @@ function runtimeEnv(flow, t) {
     MODEL: t.model ?? "",
     INSTRUCTIONS: t.instructions ?? "",
     SECRETS: t.secrets ? "1" : "",
+    ...(flow.hosted && { SESSION_USD: String(t.hosted.usd), ...(t.hosted.days && { USD_DAYS: String(t.hosted.days) }), ...(flow.spent && { SPENT: JSON.stringify(flow.spent) }) }),
     ...claudeEnv(flow),
   };
 }
@@ -300,7 +312,9 @@ function runtimeEnv(flow, t) {
 const claudeEnv = (a) =>
   a.claude
     ? { ANTHROPIC_BASE_URL: a.claude.base_url, CLAUDE_CODE_OAUTH_TOKEN: a.claude.token, ANTHROPIC_MODEL: a.claude.model, MODEL: a.claude.model }
-    : { ANTHROPIC_BASE_URL: `${a.tenant === PG ? "http://sprite.internal" : "https://api.sprites.dev"}/v1/gateway/custom_api/${a.connection}`, CLAUDE_CODE_OAUTH_TOKEN: "placeholder" }; // Sprites 2: its gateway from inside
+    : { ANTHROPIC_BASE_URL: `${a.hosted ? "http://sprite.internal" : "https://api.sprites.dev"}/v1/gateway/custom_api/${a.connection}`, // Sprites 2: its gateway from inside
+      // An app's API key goes as a plain bearer token (Sprites' connector only sends Authorization), never as a Claude sign-in.
+      ...(a.hosted && a.tenant !== PG ? { ANTHROPIC_AUTH_TOKEN: "placeholder" } : { CLAUDE_CODE_OAUTH_TOKEN: "placeholder" }) };
 
 // Download the runtime from PUBLIC_URL (else the deploy serving this request) and (re)start the service on the Sprite.
 const base = (env) => env.PUBLIC_URL.replace(/\/$/, "");
@@ -308,7 +322,7 @@ const download = (env) => RUNTIME.map((f) => `curl -fsSL ${shq(`${base(env)}/run
 // Swap in a newer runtime when one is published, unless a turn is running. With the tenant: also the app's tools limit
 // and the Sprite's own URL (the extra tools' sign-in comes back to it), read by the runtime on each turn.
 // due: where the runtime reports its next scheduled run (POST /api/due, with this agent's key).
-const toolsJson = (t, url, due) => `mkdir -p ~/anymcp && printf %s ${shq(b64(JSON.stringify({ allow: t.tools ?? [], self: url, budgets: t.budgets ?? {}, ...(t.browser && { browser: true }), ...(t.schedules === false ? { schedules: false } : due && { due }) })))} | base64 -d > ~/anymcp/tools.json`;
+const toolsJson = (t, url, due) => `mkdir -p ~/anymcp && printf %s ${shq(b64(JSON.stringify({ allow: t.tools ?? [], self: url, budgets: t.budgets ?? {}, ...(t.browser && { browser: true }), ...(t.studio && { studio: true }), ...(t.schedules === false ? { schedules: false } : due && { due }) })))} | base64 -d > ~/anymcp/tools.json`;
 const autoUpdate = (env, t, agent, due) =>
   (t ? `${toolsJson(t, agent.url, due)} && ` : "") +
   `mkdir -p ~/anymcp/app/new && cd ~/anymcp/app && ${download(env).replaceAll("/app/", "/app/new/")} && ` +
@@ -337,8 +351,9 @@ function install(env, flow, t) {
   ].join(" && ");
 }
 
-async function act(env, k, agent, action) {
+async function act(env, k, agent, action, ended = false) {
   if (action === "delete") await env.DB.prepare("DELETE FROM due WHERE key = ?").bind(k).run(); // its schedules go with its Sprite
+  if (action === "delete" && agent.hosted) await env.DB.prepare("DELETE FROM slots WHERE key = ?").bind(k).run(); // its place goes to the next in the queue
   let s;
   try {
     s = sprites(await creds(agent));
@@ -352,9 +367,13 @@ async function act(env, k, agent, action) {
   if (action === "restart") await s.exec(agent.sprite, `sprite-env services restart anymcp && ${health}`, { timeoutMs: 90e3 });
   else if (action === "update") await s.exec(agent.sprite, `${download(env)} && sprite-env services restart anymcp && ${health}`, { timeoutMs: 90e3 });
   else if (action === "delete") {
+    // Turning off and on again doesn't renew what an app's key covers: what it spent carries over (not after a session's hours).
+    if (agent.hosted && agent.tenant !== PG && !ended)
+      await s.exec(agent.sprite, "cat ~/anymcp/state.json", { timeoutMs: 20e3 }).then(({ out }) => { const j = JSON.parse(out); return j.spent > 0 && put(env, "flows", `spent:${k}`, { spent: j.spent, since: j.since ?? now() }); })
+        .catch((e) => console.error("turn off, spent:", k, e.message));
     await s.remove(agent.sprite).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
     // The app's Claude connector is shared by its Sprites: it goes with the last one. Agent Keyboard's connection stays.
-    if (agent.source !== "ak" && agent.connection && !(await s.list("anymcp-")).some((x) => isApps(agent.tenant, x.name) && x.name !== agent.sprite))
+    if (agent.source !== "ak" && !agent.hosted && agent.connection && !(await s.list("anymcp-")).some((x) => isApps(agent.tenant, x.name) && x.name !== agent.sprite))
       await s.removeConnection(agent.connection).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
     await put(env, "agents", k, null);
   } else throw Object.assign(new Error("unknown action"), { code: 400 });
@@ -563,6 +582,7 @@ async function tick(req, env) {
   if (!env.TICK_SECRET || a.length !== b.length || !crypto.subtle.timingSafeEqual(a, b)) return send(401, { error: "unauthorized" });
   await init(env.DB);
   if (env.SPRITES2_TOKEN) await pgSweep(env).catch((e) => console.error("playground sweep:", e.message));
+  await hostedSweep(env).catch((e) => console.error("hosted sweep:", e.message));
   const { results } = await env.DB.prepare("SELECT key FROM due WHERE at <= ? ORDER BY at LIMIT 10").bind(now()).all();
   const out = await Promise.all(results.map(async ({ key: k }) => {
     await env.DB.prepare("UPDATE due SET at = ? WHERE key = ?").bind(now() + 3600e3, k).run();
@@ -848,125 +868,171 @@ async function drainInbox(env, agent) {
   if (left.length) await inboxed(env, k, (ys) => [[...left, ...ys], null]);
 }
 
-// ---- the playground (tenant "playground"): anymcp.chat's own demo app, a 64×64 halftone canvas ----
+// ---- the playground (tenant "playground"): anymcp.chat's own demo app, the Pop Art Studio ----
 // Visitors get a session here (POST /api/playground/session, no sign-up) and an agent on a Sprite in our own Sprites 2 org
 // (SPRITES2_TOKEN), with their own Claude: its sign-in becomes a connector in our org that only their Sprite (its label) may use.
-// Sprites, connectors and canvases go after 24 h (the tick, and each new session); at most PG_MAX Sprites at once.
-const PG = "playground", PG_AUD = "anymcp-playground", PG_MAX = 20, PG_TTL = DAY, PG_ABANDON = 20 * 60e3;
+// Free sessions' Sprites go after an hour (the tick, and each new session).
+// Free sessions: on the owner's Claude (the PG_CONNECTION connector, for Sprites labelled PG_LABEL), as pgTenant's hosted says
+// (how many at once, an hour each, $ in all); the rest wait in the queue, as any hosted app's users do.
+// Visitors who don't want to wait use their own Fly and Claude (own: the usual flow, their Sprite on their Fly).
+const PG = "playground", PG_AUD = "anymcp-playground", PG_TTL = 3600e3, PG_LABEL = "ak-pg-hosted";
 let pgEnv = null; // this request's env (tenantOf and creds have no env of their own)
 const pgCreds = () => ({ sprites_api: "https://api.sprites.dev/v1", sprites_token: pgEnv.SPRITES2_TOKEN, beta: true });
 const pgTenant = () => ({
-  name: "Halftone canvas", mcpUrl: `${base(pgEnv)}/api/playground/mcp`, mcpName: "canvas", jwksUrl: `${base(pgEnv)}/.well-known/jwks.json`,
-  iss: base(pgEnv), aud: PG_AUD, origins: [base(pgEnv)], confirm: [], model: "opus", budgets: { chat: 5 }, schedules: false, // opus: the visitor's own Claude, and far better at spatial work
-  instructions: "You paint on the user's 64×64 canvas, printed as a pop-art halftone (think Warhol, Lichtenstein): bold flat colours, with light and shadow as ink dots over them. Look at it first (get_canvas). Paint the colours in one draw of 64 full rows: a clear silhouette with a dark outline, bold flat colours (one per area, maybe a highlight; leave the modelling to the shade), a simple background that sets the subject off, and the subject filling most of the canvas. Then shade it in one shade call of 64 full rows of digits: light from one side, 0 where it hits, rising a step at a time (1, 2, 3…) over a few pixels into the shadows, 6-9 only for the deepest ones, and some shade on the background too (a vignette, a cast shadow). Round forms get round gradients. From a photo, keep what makes it recognisable (hair shape, glasses, clothes, pose, colours) and crop to the subject. Then look at the picture get_canvas returns, compare it with what was asked (or the photo), and fix what reads wrong: proportions, the face, colours, the light. Repeat once or twice. Keep replies to a sentence or two.",
+  name: "Pop Art Studio", mcpUrl: `${base(pgEnv)}/api/playground/mcp`, mcpName: "canvas", jwksUrl: `${base(pgEnv)}/.well-known/jwks.json`,
+  iss: base(pgEnv), aud: PG_AUD, origins: [base(pgEnv)], confirm: [], model: "opus", budgets: { chat: 3 }, studio: true, schedules: false, hosted: { usd: 5, max: 20, hours: 1 }, // studio: the canvas MCP runs on the Sprite (runtime/studio.mjs); opus: the visitor's own Claude, and far better at spatial work
+  instructions: "You are the art director of a pop-art studio: the user's photo becomes a black halftone print over bold flat colour patches, like 1960s pop-art screen prints and comic books. Be opinionated: make something people want to save and share. Look first (get_art: the photo, the print, and a guide with a line every 0.1 for placing shapes). Then work in steps, one tool each, so the user sees the print come together: crop_photo: crop tight to the face or subject (a square, filling the frame), contrast 1.4-2 so the shadows go solid and the highlights go clean; then remove_background if needed (below); then add_colours: 3-6 patches of loud, clashing flat colour: one over the face and neck, hair, lips, maybe eyelids or clothes, a block or ellipse behind the head. Patches are loose polygons, slightly off the features like a misregistered screen print, never fussy outlines. The paper is the background: when the photo's background is busy or distracting (a room, a crowd, clutter), remove_background with keep around the subject (head, hair, neck, shoulders, 16-40 points, loose like a hand-cut stencil) so only the person is printed; a patch with clean: true hides anything else that distracts (a stray hand, a logo); a border makes the cut-out a sticker. To fix one patch, edit_patch. For a four-panel grid, make_grid with 4 panels, each recolouring everything (paper and every patch) in a different clashing palette. add_caption for a burst (POW!, WOW!, a short line in the person's spirit) only when it adds to it. When the user attached several photos (up to 8, get_art shows them numbered), decide: one print of the best (crop_photo's photo), or a collage (make_collage): cut-outs of them, or several of one, at different places, sizes and angles, overlapping like a hand-made collage, each with its own crop, keep, border and patches, over the paper and background patches. A single photo can make a collage too. add_motion, picked to suit the print: flicker (best with a grid's palettes), wobble (a misregistered screen) or pulse (the dots breathing); Save then makes a looping GIF. Each step returns the print and the guide. After a pass, critique: at least 3 rounds, each a different lens, each acted on with a step tool, or undo when a step made it worse. When the user attaches photos in the chat, upload_photo loads them into the studio (a new set, its style starting over; add: true joins them to the current photos): it is the only way a photo gets there. If there's no photo yet, ask them to attach one in the chat, or offer to make one up: paint_photo paints a base in greys from their idea (a face, a pet, an object), then the usual steps. When they want a link to share, share_link: it appears under the print on the page (you don't get the URL). Saving to Photos is the page's Save image button (it needs their tap). Keep replies to a sentence or two.",
 });
-// Egress: the runtime's download and the canvas MCP (this deploy), and Claude (its sign-in; the model goes through the gateway).
+// ---- an app's own Claude (anymcp.json hosted, POST /api/hosted): its places and queue ----
+// Where a user stands in their app's queue: ahead (live entries who joined first; everyone, if they aren't in it) and go (a
+// place is free for them). join: add or keep them (each check-in: the bar's retries, the studio page's); without it, only read.
+// Admission (POST /api/enable) takes the place and leaves the queue in one batch, so two users can't both take the last one
+// (service/tla/PlaygroundQueue.tla). A place past the app's hours doesn't count; the tick removes it with its agent.
+const SEEN = 90e3; // a waiting page gone this long loses its place (a background tab checks in less often)
+const cutoff = (t) => (t.hosted?.hours ? now() - t.hosted.hours * 3600e3 : 0);
+async function slotQueue(env, t, tenant, k, join) {
+  const at = now(), DB = env.DB;
+  await DB.batch([DB.prepare("DELETE FROM queue WHERE tenant = ? AND seen < ?").bind(tenant, at - SEEN),
+    ...(join ? [DB.prepare("INSERT INTO queue (key, tenant, joined, seen) VALUES (?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET seen = excluded.seen").bind(k, tenant, at, at)] : [])]);
+  const r = await DB.prepare(`SELECT (SELECT COUNT(*) FROM slots WHERE tenant = ?2 AND at >= ?3) AS used, (SELECT COUNT(*) FROM queue WHERE tenant = ?2) AS waiting,
+    (SELECT COUNT(*) FROM queue q, queue me WHERE me.key = ?1 AND q.tenant = ?2 AND (q.joined < me.joined OR (q.joined = me.joined AND q.key < me.key))) AS ahead, (SELECT COUNT(*) FROM queue WHERE key = ?1) AS mine`).bind(k, tenant, cutoff(t)).first();
+  const ahead = r.mine ? r.ahead : r.waiting;
+  return { ahead, go: ahead < (t.hosted.max ?? 1e9) - r.used };
+}
+// The app's registration: its Sprites 2 org token and the Claude connector there holding its API key, for Sprites labelled APP_LABEL.
+const APP_LABEL = "anymcp-hosted", appKeys = new Map(); // tenant -> { at, v }, 1 min per isolate
+async function appKey(tenant) {
+  const hit = appKeys.get(tenant);
+  if (hit && now() - hit.at < 60e3) return hit.v;
+  const v = await get(pgEnv, "flows", `hosted:${tenant}`);
+  appKeys.set(tenant, { at: now(), v });
+  return v;
+}
+async function appCreds(tenant) {
+  const r = await appKey(tenant);
+  if (!r) throw Object.assign(new Error("The app's Claude for agents is off."), { status: 404 });
+  return { sprites_api: "https://api.sprites.dev/v1", sprites_token: r.token, beta: true };
+}
+// POST /api/hosted?tenant=<host>, the app's server with its push key (as /api/notify; no sub needed): { spritesToken, anthropicKey }
+// turns it on (again: a new key replaces the old one in place), { off: true } removes the key (its users' agents stop answering).
+async function hostedApi(req, env, t, tenant) {
+  if (req.method !== "POST") return send(405, { error: "Use POST." });
+  if (!t.hosted) return send(403, { error: "Add hosted: { usd } to your anymcp.json first." });
+  if (!t.pushJwksUrl) return send(403, { error: "This app has no pushJwksUrl in its anymcp.json." });
+  if (!(await pushClaims(req, t))) return send(401, { error: "unauthorized: sign a JWT with iss (your origin), aud and exp within 10 minutes" });
+  await init(env.DB);
+  const b = await body(req), old = await get(env, "flows", `hosted:${tenant}`);
+  appKeys.delete(tenant);
+  if (b.off) {
+    if (old) await sprites({ sprites_api: "https://api.sprites.dev/v1", sprites_token: old.token, beta: true }).removeConnection(old.connection).catch((e) => console.error("hosted off:", tenant, e.message));
+    await put(env, "flows", `hosted:${tenant}`, null);
+    return send(200, { ok: true });
+  }
+  if (typeof b.spritesToken !== "string" || typeof b.anthropicKey !== "string" || !/^sk-ant-api/.test(b.anthropicKey)) return send(400, { error: "spritesToken (a Sprites 2 org token) and anthropicKey (sk-ant-api…) are required" });
+  const k = await fetch("https://api.anthropic.com/v1/models", { headers: { "x-api-key": b.anthropicKey, "anthropic-version": "2023-06-01" } });
+  if (!k.ok) return send(400, { error: `Anthropic didn't accept that key (${k.status}).` });
+  const s = sprites({ sprites_api: "https://api.sprites.dev/v1", sprites_token: b.spritesToken, beta: true });
+  try {
+    await s.list(prefix(tenant));
+    let connection = old?.token === b.spritesToken ? old.connection : null;
+    if (connection) await s.setToken(connection, b.anthropicKey).catch((e) => (e.status === 404 ? (connection = null) : Promise.reject(e)));
+    if (!connection) {
+      connection = (await s.createConnection({ name: `anthropic-${APP_LABEL}`, base_api_url: "https://api.anthropic.com", access_token: b.anthropicKey, auth_method: "header", auth_header_prefix: "Bearer" })).id;
+      await s.setLabels(connection, [APP_LABEL]);
+    }
+    await put(env, "flows", `hosted:${tenant}`, { token: b.spritesToken, connection });
+    return send(200, { ok: true, label: APP_LABEL });
+  } catch (e) {
+    return send(400, { error: `Sprites didn't accept that token: ${e.message}` });
+  }
+}
+// The tick: agents past their app's hours go (the playground's go in pgSweep).
+async function hostedSweep(env) {
+  const { results } = await env.DB.prepare("SELECT key, tenant, at FROM slots WHERE tenant != ?").bind(PG).all();
+  for (const r of results) {
+    const t = await tenantOf(r.tenant);
+    if (t?.hosted && (!t.hosted.hours || r.at >= cutoff(t))) continue; // within its session (none end without hours)
+    const agent = await get(env, "agents", r.key);
+    if (t?.hosted?.hours && agent?.hosted) await act(env, r.key, agent, "delete", true).catch((e) => console.error("hosted sweep:", r.key, e.message));
+    else if (!agent?.hosted) await env.DB.prepare("DELETE FROM slots WHERE key = ?").bind(r.key).run(); // its agent is gone
+  }
+}
+// Egress: the runtime's download (this deploy), and Claude (the model goes through the gateway).
 const pgRules = (env) => [new URL(base(env)).host, "api.sprites.dev", "*.anthropic.com", "claude.ai", "*.claude.ai", "claude.com", "*.claude.com"].map((domain) => ({ domain, action: "allow" }));
 async function pgSweep(env) {
   const s = sprites(pgCreds()), all = await s.list("ak-pg-");
   const { results } = await env.DB.prepare("SELECT key, data FROM agents WHERE key LIKE 'playground:%'").all();
   const agents = await Promise.all(results.map(async (r) => ({ key: r.key, sprite: (await open(env, r.data)).sprite })));
-  const done = new Set(agents.map((a) => a.sprite)), age = (x) => now() - (x.created_at_ms ?? Date.parse(x.created_at));
-  // 24 h, or 20 min without an agent: a visitor who left at the Claude sign-in doesn't hold one of the PG_MAX places for a day
-  const old = all.filter((x) => age(x) > PG_TTL || (!done.has(x.name) && age(x) > PG_ABANDON));
+  const age = (x) => now() - (x.created_at_ms ?? Date.parse(x.created_at));
+  const old = all.filter((x) => age(x) > PG_TTL);
   for (const x of old) await s.remove(x.name).catch((e) => console.error("playground sweep:", x.name, e.message));
   const live = new Set(all.filter((x) => !old.includes(x)).map((x) => x.name));
-  for (const c of await s.connections()) {
+  for (const c of await s.connections()) { // an older session's own Claude sign-in (anthropic-ak-pg-<8 hex>), never the shared one
     const n = /^anthropic-(ak-pg-[0-9a-f]{8})$/.exec(c.provider_account_name ?? "")?.[1];
     if (n && !live.has(n)) await s.removeConnection(c.id).catch(() => {});
   }
-  for (const a of agents) if (!live.has(a.sprite)) await put(env, "agents", a.key, null);
-  await env.DB.prepare("DELETE FROM flows WHERE key LIKE 'canvas:%' AND lock < ?").bind(now() - PG_TTL - 3600e3).run(); // lock: its last write
+  for (const a of agents) if (a.sprite?.startsWith("ak-pg-") && !live.has(a.sprite)) await put(env, "agents", a.key, null); // not an agent on the visitor's own Fly
+  await env.DB.prepare("DELETE FROM slots WHERE tenant = ? AND at < ?").bind(PG, now() - PG_TTL).run();
+  await env.DB.prepare("DELETE FROM flows WHERE (key LIKE 'canvas:%' OR key LIKE 'art:%') AND lock < ?").bind(now() - PG_TTL - 3600e3).run(); // lock: its last write
 }
-// The canvas: 64 rows of 64 characters, one per pixel: 0-v from the palette (canvas.mjs), "." empty, and the same of 0-9, the
-// halftone shade over them. (Canvases from before: 32×32 read as empty, no shade as 0.)
-const NAMES = "0 ink, 1 white, 2 grey, 3 red, 4 orange, 5 yellow, 6 green, 7 dark green, 8 blue, 9 navy, a purple, b pink, c brown, d sand, e cyan, f plum, g pale skin, h tan skin, i brown skin, j deep skin, k dark grey, l light grey, m maroon, n light pink, o cream, p olive, q mint, r teal, s light blue, t mid blue, u khaki, v dark brown";
-const N = 64, EMPTY = Array(N).fill(".".repeat(N)), FLAT = Array(N).fill("0".repeat(N)), PX = /^[0-9a-v.]$/, SH = /^[0-9.]$/;
-const canvasOf = async (env, sub) => {
-  const d = await get(env, "flows", `canvas:${sub}`);
-  return d?.rows?.length === N ? { rows: d.rows, shade: d.shade?.length === N ? d.shade : FLAT } : { rows: EMPTY, shade: FLAT };
-};
-const saveCanvas = async (env, sub, rows, shade) => {
-  await put(env, "flows", `canvas:${sub}`, { rows, shade });
-  await env.DB.prepare("UPDATE flows SET lock = ? WHERE key = ?").bind(now(), `canvas:${sub}`).run();
-};
-const TOOLS = [
-  { name: "get_canvas", description: `The canvas: 64 rows of 64 characters, top to bottom (each a pixel: ${NAMES}; "." is empty), then its 64 shade rows (0-9), and a picture of the halftone print, so you can see how it looks.`, inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } },
-  { name: "draw", description: `Paint pixels: rows of characters (${NAMES}), stamped with their top-left at x, y (0 to 63). "." leaves a pixel as it is. 64 full rows at 0, 0 paints the whole canvas.`,
-    inputSchema: { type: "object", properties: { rows: { type: "array", items: { type: "string", maxLength: 64 }, maxItems: 64 }, x: { type: "integer", minimum: 0, maximum: 63 }, y: { type: "integer", minimum: 0, maximum: 63 } }, required: ["rows"] } },
-  { name: "shade", description: `Light and shadow, printed as ink dots over the colours: rows of digits, 0 (no dots, full light) to 9 (nearly solid ink), stamped with their top-left at x, y (0 to 63). "." leaves a pixel's shade as it is. The print smooths between neighbouring pixels, so steps of 1 over a few pixels read as a soft gradient. 64 full rows at 0, 0 shades the whole canvas.`,
-    inputSchema: { type: "object", properties: { rows: { type: "array", items: { type: "string", maxLength: 64 }, maxItems: 64 }, x: { type: "integer", minimum: 0, maximum: 63 }, y: { type: "integer", minimum: 0, maximum: 63 } }, required: ["rows"] } },
-  { name: "clear", description: `Fill the whole canvas with one color (${NAMES}), or empty it with ".". Its shade goes back to 0.`, inputSchema: { type: "object", properties: { color: { type: "string", pattern: "^[0-9a-v.]$" } } } },
-];
-const text = (s, isError) => ({ content: [{ type: "text", text: s }], ...(isError && { isError: true }) });
-// The halftone print as a 256×256 PNG, so the agent sees what it painted: no dependencies, zlib from CompressionStream.
-const CRC = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
-const crc32 = (b) => { let c = ~0; for (const x of b) c = CRC[(c ^ x) & 255] ^ (c >>> 8); return ~c >>> 0; };
-async function canvasPng({ rows, shade }) {
-  const W = 256, px = halftone(rows, shade, W), raw = new Uint8Array(W * (W * 3 + 1));
-  for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) raw.set(px.subarray((y * W + x) * 4, (y * W + x) * 4 + 3), y * (W * 3 + 1) + 1 + x * 3);
-  const z = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream("deflate"))).arrayBuffer());
-  const chunk = (type, data) => {
-    const b = new Uint8Array(12 + data.length), v = new DataView(b.buffer);
-    v.setUint32(0, data.length);
-    b.set(new TextEncoder().encode(type), 4), b.set(data, 8);
-    v.setUint32(8 + data.length, crc32(b.subarray(4, 8 + data.length)));
-    return b;
-  };
-  const ihdr = new Uint8Array(13), hv = new DataView(ihdr.buffer);
-  hv.setUint32(0, W), hv.setUint32(4, W), ihdr.set([8, 2, 0, 0, 0], 8); // 8-bit RGB
-  let bin = "";
-  for (const part of [Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10), chunk("IHDR", ihdr), chunk("IDAT", z), chunk("IEND", new Uint8Array())]) for (const x of part) bin += String.fromCharCode(x);
-  return btoa(bin);
+// The studio (the visitor's photos and the agent's style, and every print the agent sees) lives on the visitor's own Sprite:
+// runtime/studio.mjs, the agent's canvas MCP there. Here only shared prints: piece:<id>, the page's finished JPEG, public at
+// /p/<id> until its delete key (kept by the sharer's browser) removes it.
+const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+async function bigBody(req, max) {
+  const s = await req.text();
+  if (s.length > max) throw Object.assign(new Error("That image is too large."), { code: 413 });
+  return JSON.parse(s || "{}");
 }
-async function canvasTool(env, sub, name, a = {}) {
-  if (name === "get_canvas") {
-    const cv = await canvasOf(env, sub);
-    return { content: [{ type: "text", text: `${cv.rows.join("\n")}\n\nShade:\n${cv.shade.join("\n")}` }, { type: "image", data: await canvasPng(cv), mimeType: "image/png" }] };
-  }
-  if (name === "clear") {
-    const c = a.color ?? ".";
-    if (!PX.test(c)) return text("color must be one of 0-9, a-v or .", true);
-    await saveCanvas(env, sub, Array(N).fill(c.repeat(N)), FLAT);
-    return text("Cleared.");
-  }
-  if (name === "draw" || name === "shade") { // the same stamp, on the colours or on the shade
-    const x = a.x ?? 0, y = a.y ?? 0, ok = name === "draw" ? PX : SH;
-    if (!Array.isArray(a.rows) || !a.rows.length || a.rows.length > N || a.rows.some((r) => typeof r !== "string" || r.length > N || ![...r].every((ch) => ok.test(ch)))) return text(`rows: up to 64 strings of up to 64 characters, each ${name === "draw" ? "0-9, a-v" : "0-9"} or .`, true);
-    if (![x, y].every((n) => Number.isInteger(n) && n >= 0 && n < N)) return text("x and y are 0 to 63", true);
-    const cv = await canvasOf(env, sub), layer = (name === "draw" ? cv.rows : cv.shade).map((r) => [...r]);
-    a.rows.forEach((r, j) => [...r].forEach((ch, i) => ch !== "." && y + j < N && x + i < N && (layer[y + j][x + i] = ch)));
-    const done = layer.map((r) => r.join(""));
-    await saveCanvas(env, sub, name === "draw" ? done : cv.rows, name === "draw" ? cv.shade : done);
-    return text(name === "draw" ? "Painted." : "Shaded.");
-  }
-  return text(`unknown tool ${name}`, true);
+const B64 = /^[A-Za-z0-9+/]+=*$/, esc = (s) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+// A shared print's page: the image, with Open Graph and Twitter tags so the link previews as the art.
+async function piecePage(env, id) {
+  const p = /^[0-9a-f]{16}$/.test(id) && (await get(env, "flows", `piece:${id}`));
+  if (!p) return new Response("Not found", { status: 404, headers: { "content-type": "text/plain" } });
+  const img = esc(`${base(env)}/api/playground/piece/${id}.jpg`), url = esc(`${base(env)}/p/${id}`), t = "Pop art by my Claude", d = "My photo as a pop-art print, art-directed by my own Claude on anymcp.chat. Make yours.";
+  return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<title>${t} · anymcp.chat</title><meta name="description" content="${d}"><meta name="robots" content="noindex">
+<meta property="og:type" content="website"><meta property="og:url" content="${url}"><meta property="og:title" content="${t}"><meta property="og:description" content="${d}"><meta property="og:image" content="${img}"><meta property="og:image:width" content="1080"><meta property="og:image:height" content="1080">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="${t}"><meta name="twitter:description" content="${d}"><meta name="twitter:image" content="${img}">
+<style>body{margin:0;font:16px/1.6 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#17171c;background:#fff}main{max-width:640px;margin:0 auto;padding:24px}img{display:block;width:100%;height:auto;border-radius:10px;border:1px solid #e7e5e1}h1{font-size:24px;letter-spacing:-.02em;margin:8px 0 16px}.row{display:flex;flex-wrap:wrap;gap:12px;margin-top:20px}a.go,button.go{font:inherit;font-weight:600;padding:10px 18px;border-radius:999px;border:1px solid #17171c;background:#17171c;color:#fff;text-decoration:none;min-height:44px;box-sizing:border-box;cursor:pointer}button.go{background:#fff;color:#b3261e;border-color:#b3261e}a.go:focus-visible,button.go:focus-visible{outline:2px solid #3d93ff;outline-offset:3px}</style></head>
+<body><main><h1>${t}</h1><img src="${img}" width="1080" height="1080" alt="A pop-art halftone print of a photo, with flat colour patches"><div class="row"><a class="go" href="/studio">Make your own</a></div></main>
+<script>const k=JSON.parse(localStorage.getItem("anymcp:pieces")||"[]").find((p)=>p.id==="${id}");if(k){const b=Object.assign(document.createElement("button"),{className:"go",type:"button",textContent:"Delete this print"});b.onclick=async()=>{if(!confirm("Delete this print? Its link stops working."))return;const r=await fetch("/api/playground/piece/${id}",{method:"DELETE",headers:{"x-delete-key":k.key}});if(r.ok){localStorage.setItem("anymcp:pieces",JSON.stringify(JSON.parse(localStorage.getItem("anymcp:pieces")||"[]").filter((p)=>p.id!=="${id}")));location.href="/studio"}else alert("Couldn't delete it. Try again.")};document.querySelector(".row").append(b)}</script>
+</body></html>`, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
 }
-// The canvas MCP (streamable HTTP, JSON answers only) at /api/playground/mcp, the bar's session at /session, the page's read at /canvas.
+// The bar's session at /api/playground/session, the page's shares at /share and /piece/<id>.
 async function playground(req, env, waitUntil) {
-  const path = new URL(req.url).pathname;
-  if (!env.SPRITES2_TOKEN || !env.SIGN_KEY) return send(503, { error: "The playground isn't set up here." });
+  const path = new URL(req.url).pathname, piece = /^\/api\/playground\/piece\/([0-9a-f]{16})(\.jpg)?$/.exec(path);
+  if (piece && piece[2] && req.method === "GET") { // public: anyone with the link
+    const p = await get(env, "flows", `piece:${piece[1]}`);
+    return p ? new Response(unb64(p.jpeg), { headers: { "content-type": "image/jpeg", "cache-control": "public, max-age=300" } }) : send(404, { error: "not found" });
+  }
+  if (piece && req.method === "DELETE") { // the delete key, from the sharer's browser
+    const p = await get(env, "flows", `piece:${piece[1]}`), k = req.headers.get("x-delete-key") ?? "";
+    if (!p || k.length !== 32 || k !== p.key) return send(404, { error: "not found" });
+    await put(env, "flows", `piece:${piece[1]}`, null);
+    return send(200, { ok: true });
+  }
+  if (!env.SPRITES2_TOKEN || !env.SIGN_KEY) return send(503, { error: "The studio isn't set up here." });
   await init(env.DB);
   if (path === "/api/playground/session") {
     if (req.method !== "POST") return send(405, { error: "Use POST." });
-    if (await limited(env, req.headers.get("cf-connecting-ip") ?? "unknown")) return send(429, { error: "Too many tries from this network in the last hour. Try again later." });
+    if (await limited(env, `session:${req.headers.get("cf-connecting-ip") ?? "unknown"}`, 60)) return send(429, { error: "Too many tries from this network in the last hour. Try again later." });
     waitUntil?.(pgSweep(env).catch((e) => console.error("playground sweep:", e.message)));
-    const sub = `pg-${hex(8)}`; // lasts an hour past its agent's 24 h, so the agent's MCP token (this same JWT) outlives it
-    return send(200, { token: await signed(env, null, { iss: base(env), aud: PG_AUD, sub, email: `${sub}@playground.anymcp.chat` }, PG_TTL / 1000 + 3600) });
+    const sub = `pg-${hex(8)}`; // a day and an hour: a free session (an hour) fits, and an agent on the visitor's own Fly keeps its page a day
+    return send(200, { token: await signed(env, null, { iss: base(env), aud: PG_AUD, sub, email: `${sub}@playground.anymcp.chat` }, DAY / 1000 + 3600) });
   }
   const c = await verify(pgTenant(), (req.headers.get("authorization") ?? "").replace(/^Bearer /i, ""));
   if (!c) return send(401, { error: "unauthorized" });
-  if (path === "/api/playground/canvas") return send(200, await canvasOf(env, c.sub));
-  if (path !== "/api/playground/mcp") return send(404, { error: "not found" });
-  if (req.method !== "POST") return send(405, { error: "Use POST." });
-  const m = await body(req);
-  if (m.id === undefined) return new Response(null, { status: 202 }); // a notification
-  const ok = (result) => send(200, { jsonrpc: "2.0", id: m.id, result });
-  if (m.method === "initialize") return ok({ protocolVersion: m.params?.protocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "halftone-canvas", version: "2" } });
-  if (m.method === "ping") return ok({});
-  if (m.method === "tools/list") return ok({ tools: TOOLS });
-  if (m.method === "tools/call") return ok(await canvasTool(env, c.sub, m.params?.name, m.params?.arguments));
-  return send(200, { jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "method not found" } });
+  if (path === "/api/playground/queue" && req.method === "POST") return send(200, await slotQueue(env, pgTenant(), PG, `${PG}:${c.sub}`, true)); // the waiting page, every few seconds
+  if (path === "/api/playground/share" && req.method === "POST") {
+    if (await limited(env, `share:${req.headers.get("cf-connecting-ip") ?? "unknown"}`)) return send(429, { error: "Too many shares from this network in the last hour. Try again later." });
+    const b = await bigBody(req, 1.4e6);
+    if (typeof b.jpeg !== "string" || !B64.test(b.jpeg) || !b.jpeg.startsWith("/9j/")) return send(400, { error: "A JPEG, please." });
+    const id = hex(8), k = hex(16);
+    await put(env, "flows", `piece:${id}`, { jpeg: b.jpeg, key: k, sub: c.sub, at: now() });
+    return send(200, { id, key: k, url: `${base(env)}/p/${id}` });
+  }
+  return send(404, { error: "not found" });
 }
 
 // ---- http ----
@@ -988,6 +1054,7 @@ async function handle(req, env, cors, waitUntil) {
     Object.assign(cors, { "access-control-allow-origin": origin, vary: "origin", "access-control-allow-headers": "authorization, content-type", "access-control-allow-methods": "GET, POST" });
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
   if (u.pathname === "/api/notify") return notify(req, env, t, tenant);
+  if (u.pathname === "/api/hosted") return hostedApi(req, env, t, tenant);
   if (u.pathname === "/api/due") return due(req, env, tenant);
   if (u.pathname === "/api/agent-message") return agentMessage(req, env, t, tenant);
   if (u.pathname === "/api/agent-message/reachable") return reachable(req, env, t, tenant);
@@ -1001,6 +1068,8 @@ async function handle(req, env, cors, waitUntil) {
   const path = u.pathname;
 
   if (req.method === "GET" && path === "/api/agent") {
+    // hosted: Turn on runs on the app's own Claude (no Fly or Claude sign-in), up to $usd (renewing every `days`)
+    const hosted = t.hosted && tenant !== PG && (await appKey(tenant)) ? { ...t.hosted, name: t.name } : null;
     let flow = await get(env, "flows", k);
     // Waiting for the provider's handoff, then the user's OK (POST /api/confirm): nothing to advance, but they expire.
     const waiting = (f) => f?.step === "ak" || f?.step === "confirm";
@@ -1029,37 +1098,37 @@ async function handle(req, env, cors, waitUntil) {
       if (agent.msgs && handles(t, agent)) waitUntil(drainInbox(env, agent).catch((e) => console.error("inbox:", e.message)));
       return send(200, { agent: { url: agent.url, ...(await status(agent)), ...(agent.source === "ak" && { ak: true }), push: !!agent.push, ...(t.pushAuto?.length && { pushAuto: !!(agent.push && agent.pushAuto) }), unread: agent.unread ?? 0,
         ...(t.agentMessages && { messages: { on: !!agent.msgs, agent: handles(t, agent), ...(t.messageGate && { gated: true }), ...(agent.msgs && { address: agent.msg?.addr }), peers: Object.values(agent.peers ?? {}).map((p) => ({ name: p.name, addr: p.addr, level: p.level ?? "request" })) } }),
-        ...(!t.agentMessages && t.messageNudge && { messages: { on: false, nudge: true, agent: handles(t, agent), act: !!agent.actNudge } }) }, flow: flowView(flow), setup: t.setup?.name }, cors);
+        ...(!t.agentMessages && t.messageNudge && { messages: { on: false, nudge: true, agent: handles(t, agent), act: !!agent.actNudge } }) }, flow: flowView(flow), setup: t.setup?.name, ...(hosted && { hosted }) }, cors);
     }
-    if (waiting(flow)) return send(200, { agent: null, flow: flowView(flow), setup: t.setup?.name }, cors);
+    if (waiting(flow)) return send(200, { agent: null, flow: flowView(flow), setup: t.setup?.name, ...(hosted && { hosted }) }, cors);
     // Waiting for the Claude code: just wait. A short exec keeps the Sprite (and the sign-in on it) awake, without the lock.
     if (flow?.step === "claude" && flow.loginUrl) {
       waitUntil(api(flow).then((s) => s.exec(flow.sprite, "true", { timeoutMs: 30e3 })).catch((e) => console.error("keep awake:", e.message)));
-      return send(200, { agent: null, flow: flowView(flow), setup: t.setup?.name }, cors);
+      return send(200, { agent: null, flow: flowView(flow), setup: t.setup?.name, ...(hosted && { hosted }) }, cors);
     }
     if (flow && flow.step !== "error" && (await lock(env, k))) {
       try {
         const done = await advance(env, flow, t).catch((e) => void to(flow, "error", "", e.message));
         if (done === "done") {
-          const { tenant, sub, email, sprite, url, connection, claude, source, assertion, fly } = flow;
+          const { tenant, sub, email, sprite, url, connection, claude, source, assertion, fly, hosted } = flow;
           // Agent messages the user had on without a hosted agent carry over: same address, levels and inbox.
-          let a = { ...(row && { msgs: row.msgs, agentMsgs: row.agentMsgs, msg: row.msg, name: row.name, peers: row.peers, recv: row.recv, sent: row.sent }), tenant, sub, email, sprite, url, connection, claude, source, assertion, fly, createdAt: new Date().toISOString() };
+          let a = { ...(row && { msgs: row.msgs, agentMsgs: row.agentMsgs, msg: row.msg, name: row.name, peers: row.peers, recv: row.recv, sent: row.sent }), tenant, sub, email, sprite, url, connection, claude, source, assertion, fly, ...(hosted && { hosted }), createdAt: new Date().toISOString() };
           if (a.msgs) a = await setMessages(env, t, tenant, a, true, claims).catch(() => ({ ...a, msgs: false }));
           await put(env, "agents", k, a);
           await put(env, "flows", k, null);
-          return send(200, { agent: { url, status: "running", ...(source === "ak" && { ak: true }) }, flow: null, setup: t.setup?.name }, cors);
+          return send(200, { agent: { url, status: "running", ...(source === "ak" && { ak: true }) }, flow: null, setup: t.setup?.name, ...(hosted && { hosted }) }, cors);
         }
         await put(env, "flows", k, flow);
       } finally {
         await unlock(env, k);
       }
     }
-    return send(200, { agent: null, flow: flowView(flow), setup: t.setup?.name }, cors);
+    return send(200, { agent: null, flow: flowView(flow), setup: t.setup?.name, ...(hosted && { hosted }) }, cors);
   }
   if (req.method === "POST" && path === "/api/enable") {
     // fly: sign in to Fly again (maybe another account). claude: sign in to Claude again instead of reusing the connector.
     // ak: use the user's setup at the app's setup provider (their Claude, maybe their Fly) instead of signing in.
-    const { mcpToken: given, fly: newFly, claude: newClaude, ak } = await body(req);
+    const { mcpToken: given, fly: newFly, claude: newClaude, ak, own } = await body(req);
     if (ak && !t.setup) return send(400, { error: "This app has no setup provider." }, cors);
     const update = !!ak && agent?.source === "ak"; // switch the Claude of an agent the provider set up
     const reconnect = !!newFly && !ak && !!agent && agent.source !== "ak"; // Fly stopped accepting the agent's own sign-in
@@ -1072,10 +1141,25 @@ async function handle(req, env, cors, waitUntil) {
     if (!claims.email) return send(400, { error: "the session has no email" }, cors);
     if (!(await lock(env, k))) return send(409, { error: "busy, try again in a moment" }, cors); // before the limit: the bar retries "busy"
     try {
-      if (await limited(env, req.headers.get("cf-connecting-ip") ?? "unknown")) return send(429, { error: "too many setup attempts from this network in the last hour, try again later" }, cors);
-      if (tenant === PG) { // no Fly: our org, while it has room (a retry keeps its Sprite name)
-        if (!running?.sprite && (await sprites(pgCreds()).list("ak-pg-")).length >= PG_MAX) return send(503, { error: "The playground is full right now. Try again in a while." }, cors);
-        const flow = to({ tenant, sub: claims.sub, email: claims.email, mcpToken, sprite: running?.sprite ?? `ak-pg-${hex(4)}` }, "sprite", "creating your Sprite");
+      // On the app's own Claude (hosted, the playground's free sessions too): no Fly or Claude sign-in, once its queue lets them in.
+      // Each try is a check-in (the bar retries every 5 s while waiting), so the queue comes before the setup limit; a retry keeps its place and Sprite.
+      const h = t.hosted && !own && !newFly && !newClaude && (tenant === PG || !!(await appKey(tenant))), ip = req.headers.get("cf-connecting-ip") ?? "unknown", max = t.hosted?.max ?? 1e9;
+      const full = tenant === PG ? "The free sessions are full" : `${t.name}'s agents are all in use`;
+      if (h && !running?.hosted && t.hosted.max) {
+        const q = await slotQueue(env, t, tenant, k, true);
+        if (!q.go) return send(409, { error: `${full}: ${q.ahead ? `${q.ahead} ahead of you` : "you're next"}.`, queue: q }, cors);
+      }
+      if (await limited(env, ip)) return send(429, { error: "too many setup attempts from this network in the last hour, try again later" }, cors);
+      if (h) {
+        if (!running?.hosted) {
+          if (tenant === PG && (await env.DB.prepare("SELECT COUNT(*) AS n FROM slots WHERE tenant = ? AND ip = ? AND key != ?").bind(PG, ip, k).first()).n >= 2) return send(429, { error: "This network already has 2 free sessions. Use your own Claude, or try again when one ends." }, cors);
+          // Only while a place is free (its queue entry may have timed out since the read, and another taken it: PlaygroundQueue.tla)
+          const [took] = await env.DB.batch([env.DB.prepare("INSERT OR REPLACE INTO slots (key, tenant, at, ip) SELECT ?1, ?2, ?3, ?4 WHERE (SELECT COUNT(*) FROM slots WHERE tenant = ?2 AND key != ?1 AND at >= ?6) < ?5").bind(k, tenant, now(), ip, max, cutoff(t)),
+            env.DB.prepare("DELETE FROM queue WHERE key = ?1 AND EXISTS (SELECT 1 FROM slots WHERE key = ?1)").bind(k)]);
+          if (!took.meta.changes) return send(409, { error: `${full}. Wait in the queue.`, queue: { ahead: 0, go: false } }, cors);
+        }
+        const spent = tenant !== PG && (await get(env, "flows", `spent:${k}`)); // what this user's agent spent before they turned it off
+        const flow = to({ tenant, sub: claims.sub, email: claims.email, mcpToken, hosted: true, ...(spent && { spent }), sprite: running?.hosted ? running.sprite : tenant === PG ? `ak-pg-${hex(4)}` : spriteName(tenant) }, "sprite", "creating your Sprite");
         await put(env, "flows", k, flow);
         return send(200, { flow: flowView(flow) }, cors);
       }
@@ -1128,11 +1212,7 @@ async function handle(req, env, cors, waitUntil) {
         flow.loginUrl = null;
         to(flow, "claude", "starting a new Claude sign-in");
       } else {
-        if (flow.tenant === PG) { // a 10-minute child of our org token, revoked once the connector exists
-          const s = await api(flow), c = await s.mint(600);
-          flow.child = c.id;
-          await claudeLoginSubmit(s, flow.sprite, code, { ...pgCreds(), sprites_token: c.token, label: flow.sprite });
-        } else await claudeLoginSubmit(await api(flow), flow.sprite, code, flow.creds);
+        await claudeLoginSubmit(await api(flow), flow.sprite, code, flow.creds);
         to(flow, "connector", "signing in to Claude");
       }
     } catch (e) {
@@ -1160,7 +1240,7 @@ async function handle(req, env, cors, waitUntil) {
         // Cancel while turning on a new agent (own or a provider's setup): its half-made Sprite goes too. A Fly sign-in
         // again or a Claude switch leaves the agent that's on as it was.
         const fresh = flow && !flow.reconnect && !flow.update && !agent;
-        if (fresh && flow.sprite && (flow.assertion || flow.fly || flow.tenant === PG))
+        if (fresh && flow.sprite && (flow.assertion || flow.fly || flow.hosted || flow.tenant === PG))
           await (await api(flow)).remove(flow.sprite).catch((e) => (e.status === 404 ? null : console.error("cancel setup:", flow.sprite, e.message)));
         if (fresh || flow?.source === "ak" || flow?.reconnect) await put(env, "flows", k, null);
         return send(200, { flow: null }, cors);
@@ -1215,6 +1295,7 @@ export async function onRequest({ request, env, waitUntil }) {
   pgEnv = env;
   try {
     if (new URL(request.url).pathname.startsWith("/api/playground/")) return await playground(request, env, waitUntil);
+    if (new URL(request.url).pathname.startsWith("/p/")) return await piecePage(env, new URL(request.url).pathname.slice(3));
     if (new URL(request.url).pathname === "/api/tick") return await tick(request, env);
     if (new URL(request.url).pathname === "/api/handoff") return request.method === "POST" ? await handoff(request, env) : send(405, { error: "Use POST." });
     return await handle(request, env, cors, waitUntil);

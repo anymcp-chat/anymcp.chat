@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<title>Pop Art Studio · anymcp.chat</title>
+<meta name="description" content="Your photo as a pop-art print, art-directed by your own Claude. Save it, share it.">
+<meta property="og:title" content="Pop Art Studio · anymcp.chat">
+<meta property="og:description" content="Your photo as a pop-art print, art-directed by your own Claude.">
+<meta property="og:image" content="https://anymcp.chat/og.png">
+<style>
+[hidden]{display:none!important}
+body{margin:0;font:16px/1.6 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#17171c;background:#fff}
+main{max-width:600px;margin:0 auto;padding:36px 24px 120px}
+h1{font-size:34px;letter-spacing:-.02em;margin:0 0 6px;line-height:1.15}
+h1 small{display:block;font-size:11px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:#55555e;line-height:1.6}
+p{color:#55555e;margin:0 0 20px}
+.back{display:inline-block;padding:10px 0;margin:-10px 0 10px;color:#55555e;font-size:14px;text-decoration:none}.back:hover{color:#17171c}
+.stage{position:relative;width:min(100%,560px,calc(100vh - 300px));min-width:min(100%,280px);aspect-ratio:1}
+canvas{display:block;width:100%;height:100%;border-radius:10px;border:1px solid #e7e5e1;transition:box-shadow .6s}
+canvas.new{box-shadow:0 0 0 4px #fff3b0}
+.pick{position:absolute;inset:0;display:grid;place-items:center;align-content:center;gap:8px;border:2px dashed #c9c6bf;border-radius:10px;text-align:center;color:#55555e;font-size:14px;padding:16px;background:repeating-radial-gradient(circle at 0 0,#fff 0 3px,transparent 3px 100%) 0 0/9px 9px,#ffd23f}
+.pick b{display:inline-block;font-size:16px;color:#fff;background:#17171c;border-radius:999px;padding:10px 18px}
+.pick span{background:#fff;color:#17171c;padding:2px 10px;border-radius:6px}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:20px}.row p{margin:0;font-size:14px}
+button.go{font:inherit;font-weight:600;padding:10px 16px;border-radius:999px;border:1px solid #17171c;background:#17171c;color:#fff;cursor:pointer;min-height:44px;box-sizing:border-box;display:inline-flex;align-items:center;gap:8px}
+button.go:hover{background:#33333b}
+button.go.alt{background:#fff;color:#17171c}button.go.alt:hover{background:#f4f3ef}
+button.go:focus-visible{outline:2px solid #3d93ff;outline-offset:3px}
+button.go:disabled{opacity:.5;cursor:default}
+.note{font-size:14px;margin-top:16px}
+#link{font-size:14px;margin:12px 0 0;word-break:break-all}#link a{color:inherit}
+#mine{font-size:14px;margin-top:16px}#mine ul{list-style:none;padding:0;margin:6px 0 0}#mine li{display:flex;align-items:center;gap:12px;flex-wrap:wrap}#mine a{color:inherit}
+#mine button{font:inherit;font-size:14px;color:#b3261e;background:none;border:0;padding:10px 4px;cursor:pointer;min-height:44px}
+</style>
+</head>
+<body>
+<main>
+<a class="back" href="/">← anymcp.chat</a>
+<h1><small>Sample app</small>Pop Art Studio</h1>
+<p>Your photo, or one you describe, as a pop-art print. Your own Claude is the art director: ask it for a four-panel grid, a comic POW, louder colours.</p>
+<div class="stage">
+  <canvas id="c" width="1080" height="1080" role="img" aria-label="Your pop-art print" hidden></canvas>
+  <div class="pick" id="pick"><b>Attach a photo in the chat</b><span>Or describe one, and your agent paints it. A face works best.</span></div>
+</div>
+<div class="row" id="tools" hidden>
+  <button type="button" class="go" id="save">Save image</button>
+  <button type="button" class="go alt" id="share">Share link</button>
+</div>
+<p id="link" role="status"></p>
+<div class="row" id="try"></div>
+<p class="note">Your photos stay on your agent's Sprite, only for you and your agent, and go with it. Share link makes a public link to the finished print only (no one else can find it), and you can delete it.</p>
+<div id="mine" hidden><b>Your links</b><ul></ul></div>
+</main>
+<script type="module">
+import { STYLE, render, grey, MS, frameStyles } from "/runtime/canvas.mjs";
+// The live studio: the playground app (tenant "playground"), with an agent of the visitor's own on our Sprites and their own Claude.
+const $ = (id) => document.getElementById(id), cv = $("c"), g = cv.getContext("2d"), S = cv.width;
+const KEY = "anymcp:playground:session", PIECES = "anymcp:pieces";
+const exp = (t) => { try { return JSON.parse(atob(t.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).exp * 1000; } catch { return 0; } };
+let tok = localStorage.getItem(KEY), art = null; // {photos: [{lum: Uint8Array, w, h}], style}
+const api = (path, init = {}) => fetch("/api/playground/" + path, { ...init, headers: { authorization: "Bearer " + tok, "content-type": "application/json" } });
+// The photos and the style live on the visitor's own Sprite (the bar's anymcp:status tells us where), next to their agent.
+let sprite = null;
+const studio = (path, init = {}) => fetch(sprite + "/studio" + path, { ...init, headers: { authorization: "Bearer " + tok, "content-type": "application/json" } });
+const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const b64 = (b) => { let s = ""; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(s); };
+
+// The print's frames (one, or a loop), then a looping GIF of them for Save, made ahead so the share sheet opens on the tap.
+let gen = 0, timer = 0, anim = null, making = false;
+async function draw() {
+  const my = ++gen, styles = matchMedia("(prefers-reduced-motion: reduce)").matches ? [art.style] : frameStyles(art.style), frames = []; // reduced motion: a still
+  clearInterval(timer), (anim = null), (making = false);
+  $("save").textContent = styles.length > 1 ? "Save GIF" : "Save image";
+  for (const st of styles) {
+    frames.push(new ImageData(render(art.photos, st, S), S));
+    if (frames.length === 1) paint(frames[0]), reveal();
+    await new Promise((r) => setTimeout(r));
+    if (my !== gen) return;
+  }
+  if (frames.length < 2) return;
+  making = true;
+  const shots = frames.map((f) => (paint(f), g.getImageData(0, 0, S, S).data)); // with the caption and our mark
+  let i = 0;
+  timer = setInterval(() => paint(frames[++i % frames.length]), MS[art.style.motion]);
+  const bytes = await gif(shots, S, MS[art.style.motion], () => my !== gen);
+  if (bytes) (making = false), (anim = new File([bytes], "pop-art-anymcp.gif", { type: "image/gif" }));
+}
+// A looping GIF, no library: one palette for all the frames (the 256 commonest colours, 15-bit buckets, and the nearest
+// of them for the rest; a print is a few flat colours), each frame LZW-coded. Yields between frames; null if stale().
+async function gif(frames, W, ms, stale) {
+  const n = new Uint32Array(32768), sum = new Float64Array(32768 * 3), key = (d, i) => ((d[i] >> 3) << 10) | ((d[i + 1] >> 3) << 5) | (d[i + 2] >> 3);
+  for (const d of frames) for (let i = 0; i < d.length; i += 4) { const k = key(d, i); n[k]++, (sum[k * 3] += d[i]), (sum[k * 3 + 1] += d[i + 1]), (sum[k * 3 + 2] += d[i + 2]); }
+  const used = [...n.keys()].filter((k) => n[k]), avg = (k) => [0, 1, 2].map((c) => Math.round(sum[k * 3 + c] / n[k]));
+  const pal = used.sort((a, b) => n[b] - n[a]).slice(0, 256).map(avg), map = new Uint8Array(32768);
+  for (const k of used) {
+    const [r, gr, b] = avg(k);
+    let best = 0, bd = Infinity;
+    pal.forEach(([pr, pg, pb], j) => { const d = (pr - r) ** 2 + (pg - gr) ** 2 + (pb - b) ** 2; if (d < bd) (bd = d), (best = j); });
+    map[k] = best;
+  }
+  let out = new Uint8Array(1 << 22), o = 0;
+  const put = (...b) => { if (o + b.length > out.length) { const x = new Uint8Array(out.length * 2); x.set(out), (out = x); } for (const v of b) out[o++] = v; };
+  const u16 = (v) => put(v & 255, v >> 8), ascii = (t) => put(...[...t].map((c) => c.charCodeAt(0)));
+  ascii("GIF89a"), u16(W), u16(W), put(0xf7, 0, 0);
+  for (let j = 0; j < 256; j++) put(...(pal[j] ?? [0, 0, 0]));
+  put(0x21, 0xff, 11), ascii("NETSCAPE2.0"), put(3, 1, 0, 0, 0); // loop for ever
+  for (const d of frames) {
+    await new Promise((r) => setTimeout(r));
+    if (stale()) return null;
+    put(0x21, 0xf9, 4, 0), u16(Math.round(ms / 10)), put(0, 0, 0x2c), u16(0), u16(0), u16(W), u16(W), put(0, 8);
+    // LZW, 8-bit codes: a clear code (256) to start and whenever the table fills, in sub-blocks of up to 255 bytes.
+    const dict = new Map(), bytes = [];
+    let size = 9, next = 258, acc = 0, bits = 0, prev = map[key(d, 0)];
+    const emit = (c) => { acc |= c << bits, (bits += size); while (bits >= 8) bytes.push(acc & 255), (acc >>>= 8), (bits -= 8); };
+    emit(256);
+    for (let p = 1; p < W * W; p++) {
+      const k = map[key(d, p * 4)], c = dict.get((prev << 8) | k);
+      if (c !== undefined) { prev = c; continue; }
+      emit(prev);
+      if (next >= 4096) emit(256), dict.clear(), (size = 9), (next = 258);
+      else { if (next >= 1 << size) size++; dict.set((prev << 8) | k, next++); }
+      prev = k;
+    }
+    emit(prev), emit(257);
+    if (bits) bytes.push(acc & 255);
+    for (let i = 0; i < bytes.length; i += 255) { const b = bytes.slice(i, i + 255); put(b.length); for (const v of b) put(v); }
+    put(0);
+  }
+  return put(0x3b), out.slice(0, o);
+}
+const reveal = () => {
+  cv.hidden = false, ($("pick").hidden = true), ($("tools").hidden = false);
+  cv.classList.add("new"), setTimeout(() => cv.classList.remove("new"), 1500);
+};
+// A frame, then the agent's caption burst and our watermark, so what you see is what you save.
+function paint(frame) {
+  g.putImageData(frame, 0, 0);
+  const cap = art.style.caption, ink = art.style.ink ?? STYLE.ink;
+  if (cap?.text) {
+    const [x, y] = (cap.at ?? [0.26, 0.16]).map((v) => v * S), t = cap.text.toUpperCase();
+    g.font = "900 96px Impact, 'Arial Black', 'Helvetica Neue', sans-serif";
+    const w = Math.min(S * 0.8, g.measureText(t).width), sx = w > S * 0.5 ? (S * 0.5) / w : 1, R = (w * sx) / 2 + 70;
+    g.save(), g.translate(x, y), g.rotate(-0.12);
+    g.beginPath();
+    for (let i = 0; i < 28; i++) { const r = i % 2 ? R * 0.72 : R, a = (i * Math.PI) / 14; g.lineTo(Math.cos(a) * r, Math.sin(a) * r * 0.62); }
+    g.closePath(), (g.fillStyle = cap.bg ?? "#ffd23f"), g.fill(), (g.lineWidth = 8), (g.strokeStyle = ink), g.stroke();
+    g.scale(sx, sx), (g.textAlign = "center"), (g.textBaseline = "middle"), (g.lineJoin = "round");
+    (g.lineWidth = 14), g.strokeText(t, 0, 4), (g.fillStyle = cap.color ?? "#e23b3b"), g.fillText(t, 0, 4);
+    g.restore();
+  }
+  mark();
+}
+// Our sticker, bottom right: "POP STUDIO" in comic letters (the wordmark's rainbow), then "by anymcp.chat", small, as the site's wordmark.
+const RAINBOW = ["#ff5b7f", "#ffb347", "#3ddc97", "#3fa7ff", "#a77bff"];
+function mark() {
+  const P = "POP STUDIO", POP = "900 42px Impact, 'Arial Black', sans-serif", WM = (w) => `${w} 22px Inter, system-ui, sans-serif`;
+  g.save(), (g.textAlign = "left"), (g.textBaseline = "alphabetic"), (g.lineJoin = "round");
+  const wd = (t, f) => ((g.font = f), g.measureText(t).width), pw = wd(P, POP) + 10, bw = wd("by ", WM(500)), aw = wd("anymcp", WM(600)), cw = wd(".chat", WM(500));
+  const w = 24 + pw + 14 + bw + aw + cw + 16 + 20, h = 64, x = S - w - 40, y = S - h - 36, base = y + 46;
+  g.fillStyle = "#17171c", g.beginPath(), g.roundRect(x + 5, y + 5, w, h, h / 2), g.fill(); // a comic drop shadow
+  (g.fillStyle = "#fff"), (g.strokeStyle = "#17171c"), (g.lineWidth = 3), g.beginPath(), g.roundRect(x, y, w, h, h / 2), g.fill(), g.stroke();
+  let cx = x + 24;
+  g.font = POP;
+  [...P].forEach((ch, i) => {
+    if (ch === " ") return void (cx += g.measureText(ch).width);
+    const dy = i % 2 ? -3 : 2;
+    (g.lineWidth = 6), (g.strokeStyle = "#17171c"), g.strokeText(ch, cx, base + dy);
+    (g.fillStyle = RAINBOW[i % RAINBOW.length]), g.fillText(ch, cx, base + dy);
+    cx += g.measureText(ch).width + 1;
+  });
+  cx += 14;
+  (g.font = WM(500)), (g.fillStyle = "#767676"), g.fillText("by ", cx, base - 4), (cx += bw);
+  (g.font = WM(600)), (g.fillStyle = "#111"), g.fillText("anymcp", cx, base - 4), (cx += aw);
+  (g.font = WM(500)), (g.fillStyle = "#767676"), g.fillText(".chat", cx, base - 4), (cx += cw + 2);
+  const bar = g.createLinearGradient(cx, 0, cx + 12, 0);
+  RAINBOW.forEach((c, i) => bar.addColorStop(i / (RAINBOW.length - 1), c));
+  (g.fillStyle = bar), g.fillRect(cx, base - 7, 12, 3);
+  g.restore();
+}
+const load = async () => {
+  if (!sprite) return;
+  const r = await studio("").catch(() => null);
+  const d = r?.ok ? await r.json() : {};
+  if (d.photos?.length) (art = { photos: d.photos.map((p) => ({ lum: unb64(p.lum), w: p.w, h: p.h })), style: d.style }), draw();
+};
+
+// A photo attached in the chat (slot 0: a new one; 1-7: one more attached with it), prepared here for the agent's upload_photo:
+// at most 512 px a side, as a JPEG (the agent sees it) and its grey levels, stretched to the full range (the print).
+async function upload(file, slot = 0) {
+  if (!sprite) return say("Turn on your agent first, then attach your photo in the chat.");
+  say("Getting your photo ready…");
+  try {
+    const bm = await createImageBitmap(file), k = Math.min(1, 512 / Math.max(bm.width, bm.height)), w = Math.max(64, Math.round(bm.width * k)), h = Math.max(64, Math.round(bm.height * k));
+    const c = Object.assign(document.createElement("canvas"), { width: w, height: h }), x = c.getContext("2d");
+    x.drawImage(bm, 0, 0, w, h);
+    const lum = grey(x.getImageData(0, 0, w, h).data, w * h);
+    const photo = c.toDataURL("image/jpeg", 0.8).split(",")[1];
+    const r = await studio("/photo", { method: "POST", body: JSON.stringify({ photo, lum: b64(lum), w, h, slot }) });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Couldn't upload it.");
+    say("");
+  } catch (e) { say(e.message || "Couldn't read that photo. Try another."); }
+}
+const say = (s) => ($("link").textContent = s);
+
+// Save: the share sheet on phones ("Save Image" puts it in Photos), a download elsewhere.
+const blob = (type, q) => new Promise((ok) => cv.toBlob(ok, type, q));
+const canShareFiles = !!navigator.canShare?.({ files: [new File([""], "x.png", { type: "image/png" })] });
+$("save").onclick = async () => {
+  if (making) return say("Making the GIF, a few seconds… then tap Save again.");
+  say("");
+  const f = anim ?? new File([await blob("image/png")], "pop-art-anymcp.png", { type: "image/png" });
+  if (canShareFiles) return navigator.share({ files: [f] }).catch(() => {}); // cancelled: nothing to do
+  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(f), download: f.name });
+  a.click(), setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+// Share link: the finished print (only it, not the photo) at /p/<id>; its delete key stays in this browser.
+$("share").onclick = async () => {
+  const b = $("share");
+  b.disabled = true, say("Making your link…");
+  try {
+    const jpeg = b64(new Uint8Array(await (await blob("image/jpeg", 0.88)).arrayBuffer()));
+    const r = await api("share", { method: "POST", body: JSON.stringify({ jpeg }) }), d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || "Couldn't make a link.");
+    localStorage.setItem(PIECES, JSON.stringify([{ id: d.id, key: d.key, at: Date.now() }, ...mine()]));
+    list();
+    $("link").innerHTML = 'Your link: <a href="/p/' + d.id + '">' + d.url.replace(/^https:\/\//, "") + "</a>";
+    if (navigator.share) await navigator.share({ url: d.url, title: "Pop art by my Claude", text: "My photo as a pop-art print, art-directed by my Claude" }).catch(() => {});
+    else await navigator.clipboard?.writeText(d.url).then(() => $("link").append(" (copied)"), () => {});
+  } catch (e) { say(e.message); }
+  b.disabled = false;
+};
+const mine = () => { try { return JSON.parse(localStorage.getItem(PIECES) || "[]"); } catch { return []; } };
+function list() {
+  const ps = mine(), ul = $("mine").querySelector("ul");
+  $("mine").hidden = !ps.length;
+  ul.replaceChildren(...ps.map((p) => {
+    const li = document.createElement("li"), a = Object.assign(document.createElement("a"), { href: "/p/" + p.id, textContent: "anymcp.chat/p/" + p.id });
+    const del = Object.assign(document.createElement("button"), { type: "button", textContent: "Delete" });
+    del.setAttribute("aria-label", "Delete anymcp.chat/p/" + p.id);
+    del.onclick = async () => {
+      if (!confirm("Delete this print? Its link stops working.")) return;
+      const r = await fetch("/api/playground/piece/" + p.id, { method: "DELETE", headers: { "x-delete-key": p.key } });
+      if (r.ok || r.status === 404) localStorage.setItem(PIECES, JSON.stringify(mine().filter((x) => x.id !== p.id))), list();
+    };
+    return li.append(a, del), li;
+  }));
+}
+list();
+
+addEventListener("anymcp:changed", (e) => (e.detail?.tool === "share_link" ? $("share").onclick() : load()));
+// Photos attached in the chat go to the agent's inbox: a few in a row (within 5 s, up to 8) are one set, for a collage.
+let lastAttach = 0, inSet = 0, uploads = Promise.resolve();
+addEventListener("anymcp:attach", (e) => {
+  const slot = Date.now() - lastAttach < 5000 && inSet < 8 ? inSet : 0;
+  (inSet = slot + 1), (lastAttach = Date.now()), (uploads = uploads.then(() => upload(e.detail.file, slot)));
+});
+// Turn on: a free session (an hour on our Claude, 20 at once: a queue past that, kept only while this page checks in), or
+// while waiting, the visitor's own Fly and Claude, which skips the queue.
+const NOTE = "Free: your agent runs for an hour with our Claude (Opus), on a Sprite in our Fly.io account, then it and your photos are deleted. When all 20 free sessions are in use, you wait your turn here (leave the page and you lose your place), or skip the queue with your own Fly.io and Claude accounts.";
+const OWN = '<button type="button" class="go alt" id="own">Skip the queue: my own Fly and Claude</button>';
+let shown = null, waiting = false, qT = 0, auto = true; // auto: the first time it's off on this page, start (or queue) without a tap
+const stop = () => ((waiting = false), clearTimeout(qT));
+const own = () => (stop(), anymcp.enable(tok, "own"));
+function queue() {
+  (waiting = true), (shown = "wait");
+  $("try").innerHTML = '<p id="q" role="status">Finding you a place…</p><p>' + NOTE + "</p>";
+  const tick = async () => {
+    const r = await api("queue", { method: "POST" }).catch(() => null), d = r?.ok ? await r.json() : null;
+    if (!waiting) return;
+    if (d?.go) return stop(), ($("q").textContent = "Starting your agent…"), anymcp.enable(tok);
+    $("q").textContent = !d ? "Couldn't reach the queue. Trying again…" : d.ahead ? `The free sessions are all in use. ${d.ahead} ${d.ahead === 1 ? "person is" : "people are"} ahead of you.` : "The free sessions are all in use. You're next.";
+    if (d && !$("own")) $("q").insertAdjacentHTML("afterend", OWN), ($("own").onclick = own); // only once there is a queue
+    qT = setTimeout(tick, 5000);
+  };
+  tick();
+}
+addEventListener("anymcp:status", (e) => {
+  if ((e.detail.url ?? null) !== sprite) (sprite = e.detail.url ?? null), load();
+  const on = e.detail.on || (e.detail.setup && e.detail.setup !== "error"), view = on ? "on" : waiting ? "wait" : "off";
+  if (view === shown) return;
+  if (on) stop();
+  if (view === "off" && auto && !e.detail.setup) return (auto = false), queue(); // later (turned off, the hour over): a tap
+  auto = false;
+  shown = view;
+  $("try").innerHTML = on ? '<p>Attach a photo in the chat (or ask your agent to paint one), then ask it: “Make a four-panel grid”, “Comic book, with a POW”, “Louder colours”.</p>' : '<button type="button" class="go" id="on">Start free</button><p>' + NOTE + "</p>";
+  if (!on) $("on").onclick = queue;
+});
+(async () => {
+  if (!tok || exp(tok) < Date.now() + 60e3) {
+    const r = await fetch("/api/playground/session", { method: "POST" });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || "The studio isn't available right now.");
+    localStorage.setItem(KEY, (tok = j.token));
+  }
+  window.anymcp = { token: async () => tok };
+  const bar = Object.assign(document.createElement("script"), { src: "/bar.js" });
+  Object.assign(bar.dataset, { tenant: "playground", accent: "rainbow" });
+  document.body.append(bar);
+})().catch((e) => say(e.message));
+</script>
+</body>
+</html>

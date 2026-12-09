@@ -30,9 +30,9 @@
 //   invites them; tapping it explains the agent with Turn on / Not now / Don't show again (per device, until anymcp.offer(true)).
 //   Turn on fires anymcp:enable-request (cancelable): the host makes its MCP token and calls anymcp.enable(token). If it
 //   doesn't within 10 s, the panel says so, with a link to data-offer-href (e.g. the app's settings). preventDefault() = the host takes it from there.
-// It fires anymcp:status {on, setup, offered, push, pushAuto, bypass, messages, messagesAgent, messagesAct, unread, budgets: {chat, app, people,
+// It fires anymcp:status {on, url (the agent's, for an app whose own routes run there), setup, offered, push, pushAuto, bypass, messages, messagesAgent, messagesAct, unread, budgets: {chat, app, people,
 // schedule} (each run's cap in USD, null = no cap; budgets is null until the agent's settings load), budgetsSet: [the kinds the user set]} after each check, and anymcp:changed {tool} when a write
-// tool succeeded (refresh what's on screen). Shares the page with other bars per agentbar.md v0.1.
+// tool succeeded (refresh what's on screen), and anymcp:attach {file} when the user attaches a photo (the page may use it too). Shares the page with other bars per agentbar.md v0.1.
 // Look and behaviour follow the Agent Keyboard bar (its stylesheet, minus login/sandbox/notes).
 (() => {
   const script = document.currentScript;
@@ -46,11 +46,11 @@
 
   // ---- state ----
   let agent = null, flow = null, mcpToken = null, deadline = 0, DEMO = script.dataset.demo != null, demoRun = 0, coveredBy = null; // coveredBy: another bar whose full-screen sheet is open
-  let history = [], start = 0, loaded = false, busy = false, queue = [], connErr = "";
+  let history = [], start = 0, loaded = false, busy = false, queue = [], connErr = "", convFails = 0;
   let job = { phase: "idle" }; // sending | streaming {startedAt, line, lineState, text, parts} | done {summary} | error {message}
   let expanded = false, voice = "idle", menuOpen = false, pendingAct = null, offArmed = false, toolsOpen = false, permsOpen = false, connecting = null, liCode = false, liNote = "", tools = null, justAdded = "";
   let pollT = 0, convT = 0, doneT = 0;
-  let setupName = null, provWin = null; // the app's setup provider (its anymcp.json `setup`), if any; the tab opened for it in the tap
+  let setupName = null, hosted = null, provWin = null; // hosted: the app pays for agents with its own Claude ({usd, days, max, hours}): no sign-ins // the app's setup provider (its anymcp.json `setup`), if any; the tab opened for it in the tap
   let signedIn = false, known = false, offerText = null, offerErr = "", offerT = 0; // invite mode
   const OFFER_HREF = (() => { try { const u = new URL(script.dataset.offerHref, location.href); return /^https?:$/.test(u.protocol) ? u.href : ""; } catch { return ""; } })();
 
@@ -872,7 +872,7 @@
   const cancelOpt = (f) => retryOpt("keep", f.update ? "Keep my current setup" : "Cancel", " ak-opt-quiet");
   function setupHtml() {
     if (!flow)
-      return `<p><strong>Your own AI, right in this bar.</strong> It's your own Claude: ask in plain words and it edits your stuff here for you.</p><p>${setupName ? `It turns on with your ${esc(setupName)} setup${inPage() ? "." : ": approve it there, then come back."} It uses your Claude setup saved in ${esc(setupName)} and runs in your Fly account. Fly might cost a little, but its free plan should cover it. You can turn it off any time.` : "Setup takes a couple of minutes. It runs on a small computer in your own Fly.io account and uses your own Claude plan. Fly might cost a little, but its free plan should cover it (Fly asks for a card). You can turn it off any time."}</p>${offerErr ? `<p>${esc(offerErr)} ${OFFER_HREF ? `<a href="${esc(OFFER_HREF)}">Turn it on in settings</a>` : "Turn it on from the app's settings."}</p>` : ""}<div class="ak-opts"><button type="button" class="ak-opt" data-offer="on"${offerT ? " disabled" : ""}>${offerT ? "Turning on\u2026" : "Turn on"}</button><button type="button" class="ak-opt" data-offer="hide">Don't show again</button></div>`;
+      return `<p><strong>Your own AI, right in this bar.</strong> It's your own Claude: ask in plain words and it edits your stuff here for you.</p><p>${hosted ? `It runs on ${esc(hosted.name)}'s Claude, so there's nothing to set up or pay for${hosted.hours ? `. Each session lasts ${hosted.hours === 1 ? "an hour" : `${hosted.hours} hours`}` : ""}. You can turn it off any time.` : setupName ? `It turns on with your ${esc(setupName)} setup${inPage() ? "." : ": approve it there, then come back."} It uses your Claude setup saved in ${esc(setupName)} and runs in your Fly account. Fly might cost a little, but its free plan should cover it. You can turn it off any time.` : "Setup takes a couple of minutes. It runs on a small computer in your own Fly.io account and uses your own Claude plan. Fly might cost a little, but its free plan should cover it (Fly asks for a card). You can turn it off any time."}</p>${offerErr ? `<p>${esc(offerErr)} ${OFFER_HREF ? `<a href="${esc(OFFER_HREF)}">Turn it on in settings</a>` : "Turn it on from the app's settings."}</p>` : ""}<div class="ak-opts"><button type="button" class="ak-opt" data-offer="on"${offerT ? " disabled" : ""}>${offerT ? "Turning on\u2026" : "Turn on"}</button><button type="button" class="ak-opt" data-offer="hide">Don't show again</button></div>`;
     const f = flow, err = f.error ? `<p>${esc(f.error)}</p>` : "";
     if (f.step === "error")
       return err + (mcpToken || f.canRetry
@@ -890,7 +890,7 @@
         : `<p>Turn on your agent with your Claude setup saved in <strong>${esc(f.provider || f.label)}</strong>? It runs in your Fly account${f.needsFly ? " (you sign in to Fly.io next)" : ""}. Fly might cost a little, but its free plan should cover it. You can turn it off any time.</p><div class="ak-opts">${retryOpt("yes", "Turn it on")}${cancelOpt(f)}</div>`;
     if (f.step === "claude" && f.loginUrl)
       return `${err}<p><strong>${f.only ? "One step." : "Step 2 of 2."}</strong> Sign in to Claude, then paste the code it shows you into the box at the bottom of this panel \u2193</p>${linkOpt("Sign in to Claude", f.loginUrl)}<div class="ak-opts"><button type="button" class="ak-opt" data-renew>Get a new link</button>${cancelOpt(f)}</div>`;
-    return `${err}<p>${esc(f.detail || "Setting up your agent")}\u2026</p>${f.ak && !f.update && f.provider ? `<p>It uses your Claude setup saved in ${esc(f.provider)} and runs in your Fly account. Fly might cost a little, but its free plan should cover it. You can turn it off any time.</p>` : ""}${f.step === "wait" ? "" : `<div class="ak-opts">${cancelOpt(f)}</div>`}`;
+    return `${err}<p>${esc(f.detail || "Setting up your agent")}\u2026</p>${f.ak && !f.update && f.provider ? `<p>It uses your Claude setup saved in ${esc(f.provider)} and runs in your Fly account. Fly might cost a little, but its free plan should cover it. You can turn it off any time.</p>` : ""}${f.step === "wait" && !f.queue ? "" : `<div class="ak-opts">${cancelOpt(f)}</div>`}`;
   }
   let codeFocused = false;
   const codeStep = () => !agent && flow?.step === "claude" && !!flow.loginUrl;
@@ -934,7 +934,7 @@
       for (const c of e.querySelectorAll?.(".ak-secret") ?? []) if (later.some((x) => norm(x.text) === savedText(c))) markSaved(c);
       list.append(e);
     });
-    if (connErr) list.append(msg("error", connErr));
+    if (connErr) list.append(msg("error", connErr), l("div", "ak-opts", (d) => (d.innerHTML = '<button type="button" class="ak-opt" data-wake>Restart my agent</button>')));
     // The provider's Claude stopped working (signed out, out of credit, gateway down): offer its setup again.
     if (agent?.ak && setupName && !busy && /API Error: (40[123]|5\d\d)|Invalid API key|\/login|credit/i.test(history[history.length - 1]?.error ?? ""))
       list.append(row("asst", "\u25cf", l("div", "", (d) => (d.innerHTML = `<p>Your Claude from ${esc(setupName)} isn't working.</p><div class="ak-opts">${retryOpt("ak", `Use my ${esc(setupName)} setup again`)}</div>`))));
@@ -1011,6 +1011,9 @@
     }
     if (b.dataset.retry === "yes" || b.dataset.retry === "keep") return void confirmAk(b.dataset.retry === "yes", b);
     if (b.hasAttribute("data-retry")) return void enable(mcpToken, b.dataset.retry);
+    // Unreachable: restart its process through the service (the chat stays), then load the chat again.
+    if (b.hasAttribute("data-wake"))
+      return void ((b.disabled = true), (b.textContent = "Restarting\u2026"), svc("/api/agent", { action: "restart" }).then(() => ((convFails = 0), loadConversation()), (err) => ((b.disabled = false), (b.textContent = "Restart my agent"), note(err.message, true))));
     if (b.hasAttribute("data-renew")) return void submitCode({ renew: true });
     if (b.dataset.offer) return void offerAct(b.dataset.offer);
     const t = (b.dataset.send || b.textContent || "").trim();
@@ -1053,7 +1056,7 @@
     ta.value = localStorage.getItem(KEY("draft")) || "";
   } catch {}
 
-  // Attachments, sent with the message (up to 4): photos shrunk to 1600px JPEG in the browser;
+  // Attachments, sent with the message (up to 8): photos shrunk to 1600px JPEG in the browser;
   // PDFs (up to 5 MB) and text files (up to 1 MB) as they are. Claude reads them in the message itself.
   const textFile = (f) => f.type.startsWith("text/") || /\.(md|csv|json|txt)$/i.test(f.name || "");
   const pdfFile = (f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name || "");
@@ -1119,10 +1122,11 @@
       const img = file.type.startsWith("image/"), pdf = pdfFile(file), txt = !pdf && textFile(file);
       if (!img && !pdf && !txt) return void note(`Can't read ${file.name || "that file"}: attach photos, PDFs or text files (export documents as PDF)`, true);
       if (file.size > (pdf ? 5e6 : txt ? 1e6 : 3e7)) return void note(`${file.name} is too big (PDFs up to 5 MB, text up to 1 MB)`, true);
-      if (photos.length >= 4) return void note("Up to 4 attachments per message", true);
+      if (photos.length >= 8) return void note("Up to 8 attachments per message", true);
       const p = { file, type: img ? "image/jpeg" : pdf ? "application/pdf" : "text/plain", url: img ? URL.createObjectURL(file) : "", status: "processing", chip: l("div", "ak-chip") };
       on(p.chip, "click", () => p.status === "error" && process(p));
       photos.push(p);
+      if (img) dispatchEvent(new CustomEvent("anymcp:attach", { detail: { file } }));
       chips.append(p.chip);
       process(p);
     }
@@ -1309,7 +1313,7 @@
   }
   async function json(r) {
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.error || `Error ${r.status}`);
+    if (!r.ok) throw Object.assign(new Error(j.error || `Error ${r.status}`), { queue: j.queue }); // queue: the app's agents are all in use
     return j;
   }
   const svc = async (path, data) =>
@@ -1324,7 +1328,7 @@
     const s = !DEMO && !!(await token());
     if (s)
       try {
-        ({ agent: a, flow: f, setup: setupName = null } = await svc("/api/agent"));
+        ({ agent: a, flow: f, setup: setupName = null, hosted = null } = await svc("/api/agent"));
       } catch (e) {
         console.warn("anymcp:", e.message);
         (a = agent), (f = flow), (ok = false);
@@ -1345,7 +1349,7 @@
   }
 
   function status() {
-    dispatchEvent(new CustomEvent("anymcp:status", { detail: { on: !!agent, setup: flow?.step ?? null, offered: offering(), push: !!agent?.push, pushAuto: !!agent?.pushAuto, bypass: !!tools?.bypass, messages: !!agent?.messages?.on, messagesAgent: !!agent?.messages?.agent, messagesAct: !!agent?.messages?.act, unread: agent?.unread ?? 0,
+    dispatchEvent(new CustomEvent("anymcp:status", { detail: { on: !!agent, url: agent?.url ?? null, setup: flow?.step ?? null, offered: offering(), push: !!agent?.push, pushAuto: !!agent?.pushAuto, bypass: !!tools?.bypass, messages: !!agent?.messages?.on, messagesAgent: !!agent?.messages?.agent, messagesAct: !!agent?.messages?.act, unread: agent?.unread ?? 0,
       budgets: tools?.budgets ? Object.fromEntries(Object.entries(tools.budgets).map(([k, b]) => [k, b.usd])) : null, budgetsSet: Object.keys(tools?.budgets ?? {}).filter((k) => tools.budgets[k].set) } }));
   }
 
@@ -1387,7 +1391,7 @@
   }
   // again: "fly" or "claude" to sign in there again (maybe another account) instead of reusing the saved one;
   // "ak" for the app's setup provider, the default when the app declares one ("" = our own Fly and Claude).
-  async function enable(t, again = setupName ? "ak" : "") {
+  async function enable(t, again = !hosted && setupName ? "ak" : "") {
     clearTimeout(offerT);
     (offerT = 0), (offerErr = "");
     mcpToken = t;
@@ -1415,6 +1419,8 @@
     } catch (e) {
       // busy: an earlier step still holds the lock (a reload can leave it for up to 2 min), so keep retrying.
       if (/^busy/.test(e.message)) (flow = { step: "wait", detail: "Finishing the previous step" }), (pollT = setTimeout(() => enable(t, again), 5000));
+      // The app's agents are all in use: each try keeps the user's place in its queue, until one is free or they cancel.
+      else if (e.queue) (flow = { step: "wait", queue: true, detail: e.message.replace(/\.$/, "") }), (pollT = setTimeout(() => flow?.queue && enable(t, again), 5000));
       else (flow = { step: "error", error: e.message }), provWin?.close(), (provWin = null);
     }
     expand();
@@ -1455,6 +1461,7 @@
       start = j.start ?? 0;
       if (j.queued) queue = [...j.queued.map((q) => ({ ...q, sent: true })), ...queue.filter((m) => !m.sent)];
       connErr = "";
+      convFails = 0;
       loaded = true;
       if (j.busy) return void attach(j.ms); // a turn from before (or another tab) is running: replay it and follow it
       if (job.resync) {
@@ -1463,8 +1470,11 @@
         finish(last?.error ? { type: "error", error: last.error } : { type: "done", text: last?.text ?? "" });
       }
     } catch (e) {
+      // A network error (Safari's "Load failed"): back from the background, the phone's network comes back a moment later.
+      const net = e instanceof TypeError;
+      if (net && ++convFails < 3) return void (convT = setTimeout(loadConversation, 1500 * convFails));
       connErr = `Couldn't reach your agent: ${e.message}`;
-      if (job.resync) convT = setTimeout(loadConversation, 5000); // a dropped turn: keep checking, or it stays "working" until a reload
+      if (job.resync || net) convT = setTimeout(loadConversation, 5000); // a dropped turn or no network: keep checking, so it clears itself
     }
     loaded = true;
     render();

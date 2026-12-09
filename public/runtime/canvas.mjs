@@ -1,0 +1,121 @@
+// The Pop Art Studio's canvas, shared by its page (studio.html), the landing page's scripted demo (demo.html) and its MCP (runtime/studio.mjs).
+const PAPER = [251, 250, 247], INK = [20, 18, 30];
+
+// A photo's grey levels (RGBA in, n pixels), stretched so the darkest and lightest 1% go to 0 and 255: what the print is made of.
+export function grey(px, n) {
+  const lum = new Uint8Array(n), hist = new Uint32Array(256);
+  for (let i = 0; i < n; i++) hist[((lum[i] = 0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2]), lum[i])]++; // the stored byte, not the float
+  let lo = 0, hi = 255, k = 0;
+  while ((k += hist[lo]) < n * 0.01) lo++;
+  for (k = 0; (k += hist[hi]) < n * 0.01; ) hi--;
+  for (let i = 0; i < n; i++) lum[i] = Math.min(255, Math.max(0, ((lum[i] - lo) * 255) / Math.max(1, hi - lo)));
+  return lum;
+}
+
+// ---- a photo as a black halftone print over flat colour patches ----
+// The agent art-directs with a style; the same code renders it here, in the page at full size and for the agent's preview.
+// style: crop [x, y, side] (the square's top-left as a fraction of the photo's width and height, side as a fraction of its
+// shorter side), contrast, brightness, dots (screen rows across a panel), ink and paper (the background) as #rrggbb, patches
+// [{color, poly: [[x, y], …]} or {color, ellipse: [cx, cy, rx, ry]}] in the panel's 0-1 coordinates (later ones on top), and
+// panels: 4 × {paper, colors: [one per patch]} for a 2×2 grid, each panel recoloured. keep: a polygon around the subject, no
+// dots outside it (the background goes), and border: {color, width}: a sticker border around it (width a fraction of the
+// panel); a patch with clean: true wipes the dots under it. (caption: drawn by the page.) photo: which photo the print is
+// of. pieces: a collage instead, cut-outs over the paper and the patches, later ones on top: [{photo, crop, keep, border,
+// patches, contrast, brightness, at: [x, y] (its centre), size (its side, of the canvas'), angle (degrees)}].
+export const STYLE = { crop: [0, 0, 1], contrast: 1.3, brightness: 0, dots: 72, ink: "#16141f", paper: "#ffd23f", patches: [] };
+const rgb = (h, d) => (/^#[0-9a-f]{6}$/i.test(h ?? "") ? [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) : d);
+
+// lum: the photo's grey levels (lw × lh bytes). Returns size × size RGBA.
+export function popart(lum, lw, lh, style, size) {
+  const s = { ...STYLE, ...style }, panels = s.panels?.length === 4 ? s.panels : null, ps = panels ? size >> 1 : size;
+  const side = Math.min(lw, lh) * Math.min(1, Math.max(0.05, +s.crop?.[2] || 1)), sc = side / ps;
+  const ox = Math.min(lw - side, Math.max(0, (+s.crop?.[0] || 0) * lw)), oy = Math.min(lh - side, Math.max(0, (+s.crop?.[1] || 0) * lh));
+  const L = (x, y) => { // bilinear grey at a panel pixel, 0-1
+    const fx = Math.min(lw - 1.001, Math.max(0, ox + x * sc - 0.5)), fy = Math.min(lh - 1.001, Math.max(0, oy + y * sc - 0.5)), i = fx | 0, j = fy | 0, u = fx - i, v = fy - j, k = j * lw + i;
+    return (lum[k] * (1 - u) * (1 - v) + lum[k + 1] * u * (1 - v) + lum[k + lw] * (1 - u) * v + lum[k + lw + 1] * u * v) / 255;
+  };
+  // the patches, and the keep shape, scanline-filled into an index per pixel (0 = paper)
+  const fill = (pts, buf, k) => {
+    for (let y = 0; y < ps; y++) {
+      const yc = (y + 0.5) / ps, xs = [];
+      for (let a = 0; a < pts.length; a++) {
+        const [x1, y1] = pts[a], [x2, y2] = pts[(a + 1) % pts.length];
+        if ((y1 <= yc) !== (y2 <= yc)) xs.push((x1 + ((yc - y1) / (y2 - y1)) * (x2 - x1)) * ps);
+      }
+      xs.sort((a, b) => a - b);
+      for (let m = 0; m + 1 < xs.length; m += 2) for (let x = Math.max(0, Math.round(xs[m])); x < Math.min(ps, Math.round(xs[m + 1])); x++) buf[y * ps + x] = k;
+    }
+  };
+  const idx = new Uint8Array(ps * ps), patches = (s.patches ?? []).slice(0, 64); // 16 in a style; a painted photo's shapes, up to 64
+  patches.forEach((p, k) => {
+    const pts = p.ellipse ? Array.from({ length: 48 }, (_, t) => [p.ellipse[0] + p.ellipse[2] * Math.cos((t * Math.PI) / 24), p.ellipse[1] + p.ellipse[3] * Math.sin((t * Math.PI) / 24)]) : p.poly ?? [];
+    if (pts.length >= 3) fill(pts, idx, k + 1);
+  });
+  const keep = s.keep?.length >= 3 ? new Uint8Array(ps * ps) : null;
+  if (keep) fill(s.keep, keep, 1);
+  // the sticker border: outside keep, within its width of the outline, over the paper and patches
+  const bw = keep && s.border?.width > 0 ? s.border.width * ps : 0, band = bw ? new Uint8Array(ps * ps) : null;
+  if (bw) {
+    const P = s.keep.map(([x, y]) => [x * ps, y * ps]), xs = P.map((p) => p[0]), ys = P.map((p) => p[1]);
+    const seg = (x, y, [ax, ay], [bx, by]) => { const dx = bx - ax, dy = by - ay, t = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(x - ax - t * dx, y - ay - t * dy); };
+    for (let y = Math.max(0, Math.floor(Math.min(...ys) - bw)); y < Math.min(ps, Math.ceil(Math.max(...ys) + bw)); y++)
+      for (let x = Math.max(0, Math.floor(Math.min(...xs) - bw)); x < Math.min(ps, Math.ceil(Math.max(...xs) + bw)); x++)
+        if (!keep[y * ps + x] && P.some((p, k) => seg(x + 0.5, y + 0.5, p, P[(k + 1) % P.length]) <= bw)) band[y * ps + x] = 1;
+  }
+  // the ink: a 45° dot screen, each dot's area from the grey under its centre, edges anti-aliased
+  const ink = new Float32Array(ps * ps), pitch = ps / Math.min(160, Math.max(24, +s.dots || 72)), c = Math.SQRT1_2, con = +s.contrast || 1, bri = +s.brightness || 0;
+  for (let y = 0; y < ps; y++) for (let x = 0; x < ps; x++) {
+    const u = ((x + y + 1) * c) / pitch, v = ((y - x) * c) / pitch, gu = Math.round(u), gv = Math.round(v);
+    const at = Math.min(ps - 1, Math.max(0, Math.round((gu + gv) * c * pitch))) * ps + Math.min(ps - 1, Math.max(0, Math.round((gu - gv) * c * pitch))); // the dot's centre: whole dots stay or go
+    const d = s.plain || (keep && !keep[at]) || patches[idx[at] - 1]?.clean ? 0 : Math.min(1, Math.max(0, 1 - ((L((gu - gv) * c * pitch, (gu + gv) * c * pitch) - 0.5) * con + 0.5 + bri)));
+    const r = d < 0.1 ? 0 : Math.sqrt(0.45 * d); // dot radius in pitches: the darkest just touch, highlights stay clean paper
+    ink[y * ps + x] = Math.min(1, Math.max(0, 0.5 - (Math.hypot(u - gu, v - gv) - r) * pitch));
+  }
+  const out = new Uint8ClampedArray(size * size * 4), INKC = rgb(s.ink, INK), BC = rgb(s.border?.color, [255, 255, 255]);
+  (panels ?? [{}]).forEach((pn, n) => {
+    const cols = [rgb(pn.paper ?? s.paper, PAPER), ...patches.map((p, k) => rgb(pn.colors?.[k] ?? p.color, PAPER))], X = (n % 2) * ps, Y = (n >> 1) * ps;
+    for (let y = 0; y < ps; y++) for (let x = 0; x < ps; x++) {
+      const i = y * ps + x, a = ink[i], b = band?.[i] ? BC : cols[idx[i]], o = ((Y + y) * size + X + x) * 4;
+      out[o] = b[0] + (INKC[0] - b[0]) * a, out[o + 1] = b[1] + (INKC[1] - b[1]) * a, out[o + 2] = b[2] + (INKC[2] - b[2]) * a;
+      out[o + 3] = !s.cut || !keep || keep[i] || band?.[i] ? 255 : a * 255; // a cut-out: clear round it, but its edge dots whole
+    }
+  });
+  return out;
+}
+
+// photos: [{lum, w, h}]. The print (of style.photo), or the collage: the paper and patches, then each piece rendered at its
+// own size (the dots scaled with it, so the screen stays even) and laid on rotated.
+export function render(photos, style, size) {
+  const s = { ...STYLE, ...style }, ph = (k) => photos[k] ?? photos[0];
+  if (!s.pieces?.length) { const p = ph(s.photo ?? 0); return popart(p.lum, p.w, p.h, s, size); }
+  const out = popart(photos[0].lum, photos[0].w, photos[0].h, { ...s, panels: undefined, keep: undefined, plain: true }, size);
+  for (const pc of s.pieces) {
+    const P = Math.max(16, Math.round(Math.min(1.5, pc.size ?? 0.5) * size)), p = ph(pc.photo ?? 0);
+    const px = popart(p.lum, p.w, p.h, { ink: s.ink, paper: s.paper, contrast: s.contrast, brightness: s.brightness, ...pc, panels: undefined, dots: (s.dots ?? STYLE.dots) * Math.min(1.5, pc.size ?? 0.5), patches: pc.patches ?? [], cut: true }, P);
+    const cx = (pc.at?.[0] ?? 0.5) * size, cy = (pc.at?.[1] ?? 0.5) * size, a = ((pc.angle ?? 0) * Math.PI) / 180, co = Math.cos(a), si = Math.sin(a), R = P * 0.71;
+    for (let y = Math.max(0, Math.floor(cy - R)); y < Math.min(size, Math.ceil(cy + R)); y++) for (let x = Math.max(0, Math.floor(cx - R)); x < Math.min(size, Math.ceil(cx + R)); x++) {
+      const dx = x + 0.5 - cx, dy = y + 0.5 - cy, u = Math.floor(dx * co + dy * si + P / 2), v = Math.floor(-dx * si + dy * co + P / 2); // into the piece, unrotated
+      if (u < 0 || v < 0 || u >= P || v >= P) continue;
+      const i = (v * P + u) * 4, al = px[i + 3] / 255, o = (y * size + x) * 4;
+      if (al) for (let k = 0; k < 3; k++) out[o + k] += (px[i + k] - out[o + k]) * al;
+    }
+  }
+  return out;
+}
+
+// Motion: the frames' styles. flicker: the grid's palettes one at a time (else the colours swapped round); wobble: the
+// patches drift in a small circle off the dots; pulse: the dots breathe.
+export const MS = { flicker: 400, wobble: 90, pulse: 110 };
+export function frameStyles(s) {
+  const t = (k, n) => (k * 2 * Math.PI) / n, ps = s.patches ?? [];
+  if (s.motion === "flicker") {
+    const C = [s.paper ?? STYLE.paper, ...ps.map((p) => p.color)], pals = s.panels?.length === 4 ? s.panels : [...Array(Math.min(4, C.length)).keys()].map((r) => ({ paper: C[r % C.length], colors: ps.map((_, k) => C[(k + 1 + r) % C.length]) }));
+    return pals.map((p) => ({ ...s, panels: undefined, paper: p.paper ?? s.paper, patches: ps.map((q, k) => ({ ...q, color: p.colors?.[k] ?? q.color })) }));
+  }
+  if (s.motion === "wobble") return [...Array(8).keys()].map((k) => {
+    const dx = 0.012 * Math.cos(t(k, 8)), dy = 0.012 * Math.sin(t(k, 8));
+    return { ...s, patches: ps.map((p) => (p.ellipse ? { ...p, ellipse: [p.ellipse[0] + dx, p.ellipse[1] + dy, p.ellipse[2], p.ellipse[3]] } : { ...p, poly: p.poly.map(([x, y]) => [x + dx, y + dy]) })) };
+  });
+  if (s.motion === "pulse") return [...Array(8).keys()].map((k) => ({ ...s, brightness: Math.min(0.5, Math.max(-0.5, (s.brightness ?? 0) + 0.1 * Math.sin(t(k, 8)))) }));
+  return [s];
+}

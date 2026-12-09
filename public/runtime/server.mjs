@@ -12,6 +12,9 @@
 //   CONFIRM_TOOLS     comma-separated tool names that need the user's "Yes" first
 //   MODEL, INSTRUCTIONS
 //   SECRETS           "1": the app takes keys through the bar's secret cards
+//   SESSION_USD       a cap on all of this Sprite's runs together (an agent on the app's own Claude key); MODEL can't be changed then,
+//                     nor Shell & files or the Browser turned on (either could reach the key's gateway); USD_DAYS: it renews every so many
+//                     days; SPENT: {spent, since} carried over from the user's agent before (they turned it off and on again)
 //   ANTHROPIC_BASE_URL, CLAUDE_CODE_OAUTH_TOKEN  Claude via the Sprites connector
 import http from "node:http";
 import { spawn } from "node:child_process";
@@ -35,6 +38,7 @@ const INBOX = path.join(HOME, "push.json"); // an app's message, written by the 
 // Each run's cap in USD, by who starts it: the user's own chats, the app (news, replies), other people (message nudges, agent
 // messages), scheduled runs. The user's own setting (X.budgets: a number, or null = no cap) wins; else the app's suggestion (at most $5), else these.
 const BUDGETS = { chat: 1, app: 0.25, people: 0.25, schedule: 5 };
+const SESSION_USD = Number(E.SESSION_USD) || 0, DAYS = Number(E.USD_DAYS) || 0, left = () => SESSION_USD - (state.spent ?? 0); // state.spent: the runs' costs so far, since state.since
 const BUDGET_NAMES = { chat: "your own chats", app: "the app's messages", people: "messages from other people", schedule: "scheduled runs" };
 const budgetDefault = (k) => { const v = appTools().budgets?.[k]; return v > 0 ? Math.min(v, 5) : BUDGETS[k]; }; // the app's suggestion (tools.json), up to $5
 const budget = (k) => (Object.hasOwn(X.budgets, k) ? X.budgets[k] : budgetDefault(k));
@@ -47,9 +51,14 @@ const address = () => { try { return JSON.parse(fs.readFileSync(AGENT_CFG, "utf8
 for (const k of ["MCP_URL", "MCP_TOKEN", "JWKS_URL", "USER_SUB"]) if (!E[k]) throw new Error(`${k} is not set`);
 
 fs.mkdirSync(WORK, { recursive: true });
-fs.writeFileSync(MCP_CFG, JSON.stringify({ mcpServers: { [MCP]: { type: "http", url: E.MCP_URL, headers: { Authorization: `Bearer ${E.MCP_TOKEN}` } } } }), { mode: 0o600 });
+// An app whose MCP runs here (tools.json's studio: anymcp.chat's own Pop Art Studio): studio.mjs, with the page's GET /studio and POST /studio/photo.
+const STUDIO = (() => { try { return !!JSON.parse(fs.readFileSync(path.join(HOME, "tools.json"), "utf8")).studio; } catch { return false; } })();
+const studio = STUDIO && (await import("./studio.mjs"));
+fs.writeFileSync(MCP_CFG, JSON.stringify({ mcpServers: { [MCP]: STUDIO ? { type: "stdio", command: process.execPath, args: [new URL("./studio.mjs", import.meta.url).pathname], env: { ANYMCP_HOME: HOME } }
+  : { type: "http", url: E.MCP_URL, headers: { Authorization: `Bearer ${E.MCP_TOKEN}` } } } }), { mode: 0o600 });
 let state = { session: null, history: [] };
 try { state = JSON.parse(fs.readFileSync(STATE, "utf8")); } catch {}
+if (SESSION_USD && state.spent === undefined && E.SPENT) try { const c = JSON.parse(E.SPENT); if (c.spent > 0) Object.assign(state, { spent: +c.spent, since: +c.since || Date.now() }); } catch {}
 const save = () => fs.writeFileSync(STATE, JSON.stringify(state));
 // The user's attached photos, kept 30 days so the chat shows them after a reload (as Agent Keyboard keeps them).
 const PHOTOS = path.join(HOME, "photos");
@@ -75,7 +84,7 @@ async function listTools(url, token) {
   const { body } = await mcpCall("tools/list", {}, init.sid, url, token);
   return { server: init.body.result?.serverInfo?.name, tools: body.result?.tools ?? [] };
 }
-listTools().then(({ tools }) => tools.forEach((t) => t.annotations?.readOnlyHint && readOnly.add(t.name)), (e) => console.error("tools/list failed:", e.message));
+(STUDIO ? Promise.resolve({ tools: studio.TOOLS }) : listTools()).then(({ tools }) => tools.forEach((t) => t.annotations?.readOnlyHint && readOnly.add(t.name)), (e) => console.error("tools/list failed:", e.message));
 
 // ---- Extra tools: MCPs the user connects (within the app's tools.allow), each with a rule, plus Bypass ----
 // extras.json: { bypass, mcps: { <name>: { url, title, rule, reads, writes, auth } } }. Rules: "default" (asks, unless Bypass
@@ -309,6 +318,7 @@ async function setting(c, ask) {
     return { ok: true, ...JSON.parse(await run(process.execPath, [new URL("./browser.mjs", import.meta.url).pathname, "login"], JSON.stringify({ email: c.email, password: c.password, code: c.code }), { ANYMCP_HOME: HOME, EGRESS: "1" }).catch((e) => { throw new Error(e.message.split("\n").pop()); })) };
   }
   if (c.action === "model") {
+    if (SESSION_USD) throw new Error(`On ${E.SAAS_NAME || "the app"}'s Claude, the agent runs on its model. With your own Claude you can pick one.`);
     if (!["", "opus", "sonnet", "haiku"].includes(c.model)) throw new Error('Give model: "opus", "sonnet", "haiku" or "" for the default.'); // missing: an error, not a silent reset to the default
     return (X.model = c.model), saveX(), { ok: true };
   }
@@ -322,6 +332,7 @@ async function setting(c, ask) {
   }
   if (c.action === "bypass") X.bypass = !!c.on;
   else if (!m) throw new Error(`No connected tool named ${c.name}.`);
+  else if (c.action === "rule" && SESSION_USD && (c.name === "shell" || c.name === "browser") && c.rule !== "block") throw new Error(`Not on ${E.SAAS_NAME || "the app"}'s Claude: ${c.name === "shell" ? "Shell & files" : "the Browser"} needs your own.`);
   else if (c.action === "rule" && c.rule in RANK && c.name === "browser") c.rule === "block" ? stopBrowser() : await installBrowser(), (X.browser = c.rule);
   else if (c.action === "rule" && c.rule in RANK) c.name === "web" || c.name === "shell" ? (X[c.name] = c.rule) : (m.rule = c.rule);
   else if (c.action === "disconnect" && c.name !== "web" && c.name !== "browser" && c.name !== "shell") delete X.mcps[c.name];
@@ -486,8 +497,8 @@ function plan(confirmed, push) {
       ...xs.flatMap(([n, m]) => (gcal(m) ? [...(m.reads ?? []), ...(m.writes ?? [])].filter((t) => /list_?calendars|calendar_?list/i.test(t)).map((t) => `mcp__${n}__${t}`) : [])), // the primary calendar only
     ]),
     "--append-system-prompt", note(xs, push, br && { free: brFree, bypass: X.bypass }),
-    ...(budget(budgetKind(push)) === null ? [] : ["--max-budget-usd", String(budget(budgetKind(push)))]),
-    ...(X.model || E.MODEL ? ["--model", X.model || E.MODEL] : []),
+    ...(cap(push) === null ? [] : ["--max-budget-usd", String(cap(push))]),
+    ...(model() ? ["--model", model()] : []),
   ];
   return { args, cfg, key: JSON.stringify([args, cfg, confirmed]) }; // a "Yes" turn never reuses a process from another
 }
@@ -532,7 +543,7 @@ const rotate = (u) => u && (u.ctx > 150_000 || (Date.now() - u.at > 3600e3 && u.
 const compact = () => new Promise((resolve) => {
   const { MCP_TOKEN, ...env } = E;
   const c = spawn("claude", ["-p", "--resume", state.session, "--output-format", "stream-json", "--verbose", "--settings", '{"cleanupPeriodDays":3650}',
-    ...(X.model || E.MODEL ? ["--model", X.model || E.MODEL] : []), "/compact"], { cwd: WORK, env, stdio: ["ignore", "pipe", "ignore"] });
+    ...(model() ? ["--model", model()] : []), "/compact"], { cwd: WORK, env, stdio: ["ignore", "pipe", "ignore"] });
   let done = false, tail = "";
   const t = setTimeout(() => c.kill("SIGKILL"), 300e3);
   c.stdout.on("data", (d) => (done ||= /"subtype":"compact_boundary"/.test((tail = tail.slice(-100) + d)))); // the tail: a line split across chunks
@@ -619,7 +630,15 @@ function runTurn(text, images, send, push, yes) {
   });
 }
 
+// A hosted session: the app's model, and each run capped at what's left (in quarters, so a live process is reused between most turns).
+const OUT = () => `This agent has used the $${SESSION_USD} of Claude that ${E.SAAS_NAME || "the app"} covers${DAYS ? `, until ${new Date(state.since + DAYS * 864e5).toDateString()}` : ""}.`;
+const renew = () => DAYS && Date.now() - (state.since ?? 0) > DAYS * 864e5 && Object.assign(state, { spent: 0, since: Date.now() });
+const model = () => (SESSION_USD ? E.MODEL : X.model || E.MODEL);
+const quarter = (v) => (v >= 0.25 ? Math.floor(v * 4) / 4 : Math.max(0.01, Math.round(v * 100) / 100));
+const cap = (push) => { const b = budget(budgetKind(push)); return SESSION_USD ? Math.min(b ?? Infinity, quarter(left())) : b; };
 async function turn(text, images, send, push) {
+  if (SESSION_USD) renew();
+  if (SESSION_USD && left() < 0.01) return { tools: [], error: OUT() };
   const yes = unlocks(text.trim()); // the user's own words, before any context is put in front
   if (rotate(state.usage)) {
     closeLive();
@@ -634,9 +653,11 @@ async function turn(text, images, send, push) {
     state.session = null; // the CLI lost the session: start a new one, with the recent chat for context
     r = await runTurn(handoff(state.history.slice(0, -1)) + text, images, send, push, yes);
   }
+  if (SESSION_USD && r.result) (state.spent = (state.spent ?? 0) + (r.result.total_cost_usd ?? 0)), (state.since ??= Date.now()), save();
   const base = { tools: r.tools, ...(r.sent.length && { sent: r.sent }), ...(r.did.length && { did: r.did }), ...(r.submit && { submit: r.submit }) };
   if (cancelled) return { ...base, error: "Stopped." };
   if (r.stopped) return { ...base, error: r.stopped };
+  if (r.result?.subtype === "error_max_budget_usd" && SESSION_USD && left() < 0.25) return { ...base, error: OUT() };
   if (r.result?.subtype === "error_max_budget_usd") { const k = budgetKind(push); return { ...base, error: `Stopped at your $${budget(k)} cap for ${BUDGET_NAMES[k]}. Change it in the menu.` }; }
   if (!r.result || r.result.is_error) {
     console.error("turn failed:", r.err.slice(-500));
@@ -825,6 +846,11 @@ http
         return json(res, 200, { history: state.history.slice(start, end), start, busy: busy(), ...(busy() && { ms: Date.now() - job.at }), queued }); // ms: how long the running turn has run, so a reload keeps its clock
       }
       // The Tools view: the app's list, the user's connected tools and their rules, Bypass. POST: one change (the user's tap).
+      if (STUDIO && req.method === "GET" && url.pathname === "/studio") return json(res, 200, studio.studio());
+      if (STUDIO && req.method === "POST" && url.pathname === "/studio/photo") {
+        try { studio.addPhoto(await readBody(req)); } catch (e) { return json(res, 400, { error: e.message }); }
+        return json(res, 200, { ok: true });
+      }
       if (req.method === "GET" && url.pathname === "/tools") return json(res, 200, toolsInfo());
       if (req.method === "POST" && url.pathname === "/tools") {
         const r = await setting(await readBody(req));
@@ -839,7 +865,7 @@ http
       if (req.method === "POST" && url.pathname === "/restart") {
         if (busy()) return json(res, 409, { error: "busy" });
         closeLive();
-        state = { session: null, history: [], schedules: state.schedules, runs: state.runs, tz: state.tz }; // a fresh chat keeps the schedules
+        state = { session: null, history: [], schedules: state.schedules, runs: state.runs, tz: state.tz, spent: state.spent, since: state.since }; // a fresh chat keeps the schedules
         save();
         return json(res, 200, { ok: true });
       }
@@ -847,8 +873,8 @@ http
         const body = await readBody(req);
         const text = String(body.text ?? "").trim().slice(0, 8000);
         if (typeof body.tz === "string" && body.tz.length < 64) state.tz = body.tz; // the user's time zone, for schedules
-        // Up to 4 attachments, base64: photos (already shrunk by the bar), PDFs and text files.
-        const images = (Array.isArray(body.images) ? body.images : []).slice(0, 4)
+        // Up to 8 attachments, base64: photos (already shrunk by the bar), PDFs and text files.
+        const images = (Array.isArray(body.images) ? body.images : []).slice(0, 8)
           .filter((i) => /^(image\/(jpeg|png|gif|webp)|application\/pdf|text\/plain)$/.test(i?.type) && typeof i.data === "string" && i.data.length < 7_000_000)
           .map((i) => ({ type: i.type, data: i.data, ...(i.type.startsWith("image/") ? {} : { name: String(i.name || "attachment").slice(0, 200) }) }));
         if (!text && !images.length) return json(res, 400, { error: "empty message" });

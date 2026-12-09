@@ -80,6 +80,8 @@ export function sprites({ sprites_api, sprites_token, beta }) {
     connections: () => call("GET", "/oauth/connections").then((d) => d.connections ?? d.data ?? d),
     removeConnection: (id) => call("DELETE", `/oauth/connections/${id}`),
     setPolicy: (id, namePrefix) => call("PUT", `/oauth/connections/${id}`, { access_policy: { name_prefix: namePrefix } }),
+    setLabels: (id, labels) => call("PUT", `/oauth/connections/${id}`, { access_policy: { sprite_labels: labels } }), // Sprites 2: only Sprites with one of these labels
+    setToken: (id, token) => call("PUT", `/oauth/connections/custom_api/${id}`, { access_token: token }), // a new key, same connection
     // Sprites 2 only: egress rules, and short-lived org tokens (a child of ours that we revoke once used).
     network: (name, rules) => call("POST", `/sprites/${name}/policy/network`, { rules }),
     mint: (ttl) => call("POST", "/tokens", { ttl }),
