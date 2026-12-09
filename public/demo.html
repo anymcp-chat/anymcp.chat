@@ -27,8 +27,10 @@ button.go.alt:hover{background:#f4f3ef}
 .back{display:inline-block;padding:10px 0;margin:-10px 0 10px;color:#55555e;font-size:14px;text-decoration:none}
 .back:hover{color:#17171c}
 button.go:focus-visible{outline:2px solid #3d93ff;outline-offset:3px}
+/* the scripted demo: Try beside the title, so it fits the landing page's frame (600px) */
+.scripted .page{display:grid;grid-template-columns:1fr auto;align-items:center;column-gap:12px}.scripted .page>p,.scripted canvas{grid-column:1/-1}.scripted .try{grid-row:1;grid-column:2;margin:0}.scripted .try p{display:none}
 /* phones: the scripted demo's bar panel covers the frame's lower 40% (bar.js), so the canvas goes in the top 60% */
-@media (max-width:640px){.scripted .page{padding:16px;display:grid;grid-template-columns:1fr auto;align-items:center;gap:12px}.scripted .page h1{font-size:22px;margin:0;white-space:nowrap}.scripted .wide{display:none}.scripted .page>p,.scripted .try p{display:none}.scripted .try{grid-row:1;grid-column:2;margin:0}.scripted button.go{font-size:14px;padding:0 16px;white-space:nowrap}.scripted canvas{grid-column:1/-1;justify-self:center;width:auto;height:calc(60vh - 92px);max-width:100%}}
+@media (max-width:640px){.scripted .page{padding:16px;gap:12px}.scripted .page h1{font-size:22px;margin:0;white-space:nowrap}.scripted .wide{display:none}.scripted .page>p{display:none}.scripted button.go{font-size:14px;padding:0 16px;white-space:nowrap}.scripted canvas{grid-column:1/-1;justify-self:center;width:auto;height:calc(60vh - 92px);max-width:100%}}
 </style>
 </head>
 <body>
