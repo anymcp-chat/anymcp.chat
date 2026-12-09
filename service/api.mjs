@@ -38,7 +38,7 @@ async function fetchConfig(host) {
     origins: [`https://${host}`],
     confirm: Array.isArray(c.confirm) ? c.confirm.filter((x) => typeof x === "string").slice(0, 50) : [],
     model: ["sonnet", "haiku", "opus"].includes(c.model) ? c.model : "sonnet",
-    // Suggested run caps (USD): the runtime takes them only below its defaults; the user's own setting wins. maxBudgetUsd: the old name for chat.
+    // Suggested run caps (USD): the runtime takes them up to $5; the user's own setting wins. maxBudgetUsd: the old name for chat.
     budgets: Object.fromEntries(["chat", "app", "people", "schedule"].map((k) => [k, Number(k === "chat" ? (c.budgets?.chat ?? c.maxBudgetUsd) : c.budgets?.[k])]).filter(([, v]) => v >= 0.05)),
     instructions: str(c.instructions, 4000) ?? "",
     ...(httpsUrl(c.pushJwksUrl) && { pushJwksUrl: c.pushJwksUrl }), // the app's push key (POST /api/notify)
@@ -856,7 +856,7 @@ let pgEnv = null; // this request's env (tenantOf and creds have no env of their
 const pgCreds = () => ({ sprites_api: "https://api.sprites.dev/v1", sprites_token: pgEnv.SPRITES2_TOKEN, beta: true });
 const pgTenant = () => ({
   name: "Pixel canvas", mcpUrl: `${base(pgEnv)}/api/playground/mcp`, mcpName: "canvas", jwksUrl: `${base(pgEnv)}/.well-known/jwks.json`,
-  iss: base(pgEnv), aud: PG_AUD, origins: [base(pgEnv)], confirm: [], model: "opus", budgets: {}, schedules: false, // opus: the visitor's own Claude, and far better at spatial work
+  iss: base(pgEnv), aud: PG_AUD, origins: [base(pgEnv)], confirm: [], model: "opus", budgets: { chat: 5 }, schedules: false, // opus: the visitor's own Claude, and far better at spatial work
   instructions: "You paint on the user's 64×64 pixel canvas with the canvas tools. Look at it first (get_canvas), then paint the whole picture in one draw of 64 full rows, as a careful pixel artist would: a clear silhouette with a dark outline, light from one side with two or three shades per colour (the palette has ramps: skin g d h i j, greys 1 l 2 k 0, reds n b 3 m, greens q 6 7 p, blues s 8 t 9, browns u c v), a simple background that sets the subject off, and the subject filling most of the canvas. From a photo, keep what makes it recognisable (hair shape, glasses, clothes, pose, colours) and crop to the subject. Then look at the picture get_canvas returns, compare it with what was asked (or the photo), and fix what reads wrong: proportions, the face, colours, edges. Repeat once or twice. Keep replies to a sentence or two.",
 });
 // Egress: the runtime's download and the canvas MCP (this deploy), and Claude (its sign-in; the model goes through the gateway).

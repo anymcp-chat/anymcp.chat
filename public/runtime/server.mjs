@@ -33,10 +33,10 @@ const STATE = path.join(HOME, "state.json");
 const MCP_CFG = path.join(HOME, "mcp.json");
 const INBOX = path.join(HOME, "push.json"); // an app's message, written by the service over the Sprites exec API
 // Each run's cap in USD, by who starts it: the user's own chats, the app (news, replies), other people (message nudges, agent
-// messages), scheduled runs. The user's own setting (X.budgets: a number, or null = no cap) wins; else the app's suggestion, if lower.
+// messages), scheduled runs. The user's own setting (X.budgets: a number, or null = no cap) wins; else the app's suggestion (at most $5), else these.
 const BUDGETS = { chat: 1, app: 0.25, people: 0.25, schedule: 5 };
 const BUDGET_NAMES = { chat: "your own chats", app: "the app's messages", people: "messages from other people", schedule: "scheduled runs" };
-const budgetDefault = (k) => { const v = appTools().budgets?.[k]; return v > 0 ? Math.min(v, BUDGETS[k]) : BUDGETS[k]; }; // the app's suggestion (tools.json)
+const budgetDefault = (k) => { const v = appTools().budgets?.[k]; return v > 0 ? Math.min(v, 5) : BUDGETS[k]; }; // the app's suggestion (tools.json), up to $5
 const budget = (k) => (Object.hasOwn(X.budgets, k) ? X.budgets[k] : budgetDefault(k));
 const budgetKind = (push) => (!push ? "chat" : push.sched ? "schedule" : push.replyTo || push.people ? "people" : "app");
 // Agent messages: the service writes this file ({key, api, address}) when the user lets other agents message theirs.
