@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <title>Pop Art Studio · anymcp.chat</title>
-<meta name="description" content="Your photo as a pop-art print, art-directed by your own Claude. Save it, share it.">
+<meta name="description" content="Your photo as a pop-art print, art-directed by Claude. Save it, share it.">
 <meta property="og:title" content="Pop Art Studio · anymcp.chat">
-<meta property="og:description" content="Your photo as a pop-art print, art-directed by your own Claude. Free, no sign-in.">
+<meta property="og:description" content="Your photo as a pop-art print, art-directed by Claude. Free, no sign-in.">
 <meta property="og:url" content="https://anymcp.chat/studio">
 <meta property="og:image" content="https://anymcp.chat/og-studio.png">
 <meta property="og:image:width" content="1200">
@@ -43,7 +43,7 @@ button.go:disabled{opacity:.5;cursor:default}
 <main>
 <a class="back" href="/">← anymcp.chat</a>
 <h1><small>Sample app</small>Pop Art Studio</h1>
-<p>Your photo, or one you describe, as a pop-art print. Your own Claude is the art director: ask it for a four-panel grid, a comic POW, louder colours.</p>
+<p>Your photo, or one you describe, as a pop-art print. Claude is the art director: ask it for a four-panel grid, a comic POW, louder colours.</p>
 <div class="stage">
   <canvas id="c" width="1080" height="1080" role="img" aria-label="Your pop-art print" hidden></canvas>
   <div class="pick" id="pick"><b>Attach a photo in the chat</b><span>Or describe one, and your agent paints it. A face works best.</span></div>
@@ -59,7 +59,7 @@ button.go:disabled{opacity:.5;cursor:default}
 </main>
 <script type="module">
 import { STYLE, render, grey, MS, frameStyles } from "/runtime/canvas.mjs";
-// The live studio: the playground app (tenant "playground"), with an agent of the visitor's own on our Sprites and their own Claude.
+// The live studio: the playground app (tenant "playground"), with an agent of the visitor's own on our Sprites, on our Claude (or their own Fly and Claude).
 const $ = (id) => document.getElementById(id), cv = $("c"), g = cv.getContext("2d"), S = cv.width;
 cv.oncontextmenu = (e) => e.preventDefault(); // no "Save image as" on the print: Save adds the mark
 const KEY = "anymcp:playground:session", PIECES = "anymcp:pieces", SNAP = "anymcp:playground:art"; // SNAP: a copy of the studio for this tab, put back on the next agent's Sprite
