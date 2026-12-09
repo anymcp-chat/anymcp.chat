@@ -75,7 +75,8 @@ const STYLE_SCHEMA = { type: "object", properties: {
   border: { type: "object", description: "a sticker border around the kept subject (with keep): its colour, and its width as a fraction of the panel (0.005 thin, 0.02 bold, 0 removes it)", properties: { color: HEXC, width: { type: "number", minimum: 0, maximum: 0.06 } } },
   motion: { type: "string", enum: ["flicker", "wobble", "pulse", "none"], description: "the print moves on the page, and Save makes a looping GIF: flicker cycles the palettes (the grid's, else the colours swapped round), wobble drifts the colour patches off the dots like a misregistered screen, pulse makes the dots breathe; none stops it" },
   panels: { type: "array", maxItems: 4, description: "a 2×2 grid: each panel's paper and its patch colours (colors[k] for patches[k])", items: { type: "object", properties: { paper: HEXC, colors: { type: "array", items: HEXC } } } },
-  caption: { type: "object", description: "a comic burst over the print, drawn by the page (not in your preview)", properties: { text: { type: "string", maxLength: 24 }, color: HEXC, bg: HEXC, at: PT } },
+  caption: { type: "object", description: "a comic burst over the print, drawn by the page (not in your preview); at is its centre, and the bottom-right corner (x over 0.52 and y over 0.88) stays clear: the anymcp.chat mark goes there when the user saves", properties: { text: { type: "string", maxLength: 24 }, color: HEXC, bg: HEXC, at: PT } },
+  stickers: { type: "array", maxItems: 8, description: "emoji stickers over the print, die-cut with a white edge and a drop shadow, drawn by the page (not in your preview); the bottom-right corner (x over 0.52 and y over 0.88) stays clear: the anymcp.chat mark goes there when the user saves", items: { type: "object", properties: { emoji: { type: "string", description: "one emoji: 🌈 ☀️ ⭐ 💖 ✨ 🌸 ⚡ 🍒 🦋 👑 💋 🔥 🍭 …" }, at: { ...PT, description: "its centre, 0-1" }, size: { type: "number", minimum: 0.06, maximum: 0.35, description: "its width as a fraction of the print" }, angle: { type: "number", minimum: -180, maximum: 180, description: "degrees, clockwise" } }, required: ["emoji", "at", "size"] } },
   photo: { type: "integer", minimum: 0, maximum: 7, description: "which photo the print is of (0 the first), when the user attached several" },
   pieces: { type: "array", maxItems: 8, description: "a collage instead of one print: cut-outs of the photos over the paper and the patches (the background), later ones on top. Vary their sizes and angles and let them overlap, like a hand-made collage; give each its own patches over its features", items: { type: "object", properties: {
     photo: { type: "integer", minimum: 0, maximum: 7 }, at: { ...PT, description: "its centre on the canvas, 0-1" }, size: { type: "number", minimum: 0.1, maximum: 1.5, description: "its side as a fraction of the canvas'" }, angle: { type: "number", minimum: -180, maximum: 180, description: "degrees, clockwise" },
@@ -95,6 +96,7 @@ const STEPS = {
   make_grid: { keys: ["panels"], description: "Optional: a 2×2 grid, each panel recoloured. An empty list goes back to one print." },
   add_motion: { keys: ["motion"], description: "Optional, last: make the print move (drawn by the page, not in your preview)." },
   add_caption: { keys: ["caption"], description: "Optional: a comic burst with a short caption, drawn by the page (not in your preview). No text removes it." },
+  add_stickers: { keys: ["stickers"], description: "Optional: emoji stickers (a rainbow, a sun, hearts, sparkles…), 1-4 picked to suit the subject and placed off the face, like stickers slapped on a print (all of them: this replaces the last set; an empty list removes them). Drawn by the page, not in your preview." },
 };
 export const TOOLS = [
   { name: "upload_photo", description: `Loads the photos the user just attached in the chat (up to ${MAX}) into the studio: the only way a photo gets there. Call it when they attach one. By default they're a new set and the style starts over; add: true puts them with the current photos (for a collage). Returns them like get_art.`, inputSchema: { type: "object", properties: { add: { type: "boolean" } } } },
@@ -171,6 +173,11 @@ function badStyle(s, n = 1) {
   if (s.border !== undefined && !(s.border && /^#[0-9a-f]{6}$/i.test(s.border.color) && num(s.border.width, 0, 0.06))) return "border: {color: #rrggbb, width 0-0.06}";
   if (s.panels !== undefined && !(Array.isArray(s.panels) && s.panels.length === 4 && s.panels.every((p) => p && col(p.paper) && (p.colors === undefined || (Array.isArray(p.colors) && p.colors.every(col)))))) return "panels: 4 of {paper, colors: [#rrggbb per patch]}";
   if (s.caption !== undefined && !(s.caption && typeof s.caption.text === "string" && s.caption.text.length <= 24 && col(s.caption.color) && col(s.caption.bg) && (s.caption.at === undefined || pt(s.caption.at)))) return "caption: {text (up to 24 characters), color, bg, at: [x, y]}";
+  const EMOJI = /^(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator}|\u200d|\ufe0f|\u20e3)+$/u;
+  if (s.stickers !== undefined && !(Array.isArray(s.stickers) && s.stickers.length <= 8 && s.stickers.every((t) => t && typeof t.emoji === "string" && t.emoji.length <= 16 && EMOJI.test(t.emoji) && pt(t.at) && typeof t.size === "number" && num(t.size, 0.06, 0.35) && num(t.angle, -180, 180)))) return "stickers: up to 8 of {emoji: one emoji, at: [x, y], size 0.06-0.35, angle}";
+  // The mark's corner (studio.html's mark(), added on Save): a sticker's square, or the caption burst's reach, stays out of it.
+  const inCorner = (x, y, rx, ry) => x + rx > 0.52 && y + ry > 0.88;
+  if (s.stickers?.some((t) => inCorner(t.at[0], t.at[1], t.size / 2, t.size / 2)) || (s.caption?.text && inCorner(...(s.caption.at ?? [0.26, 0.16]), 0.3, 0.2))) return "keep the bottom-right corner (x over 0.52 and y over 0.88) clear, sticker edges and the caption burst included: the anymcp.chat mark goes there when the user saves. Move it up or left.";
   return null;
 }
 // Critique rounds, a different lens each: the classic four steps (describe, analyse, interpret, judge), read as pop art, then a studio crit.
@@ -203,6 +210,7 @@ function artTool(name, a = {}) {
     if (!style.keep || !(style.border?.width > 0)) delete style.border;
     if (style.panels?.length === 0) delete style.panels;
     if (style.caption && !style.caption.text) delete style.caption;
+    if (style.stickers?.length === 0) delete style.stickers;
     if (style.motion === "none") delete style.motion;
     if (style.pieces?.length === 0) delete style.pieces;
     const why = badStyle(style, n);

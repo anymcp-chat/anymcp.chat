@@ -81,8 +81,9 @@ async function draw() {
   }
   if (frames.length < 2) return;
   making = true;
-  const shots = frames.map((f) => (paint(f), g.getImageData(0, 0, S, S).data)); // with the caption and our mark
+  const shots = frames.map((f) => (paint(f), mark(g), g.getImageData(0, 0, S, S).data)); // with the caption, stickers and our mark (only the saved GIF has it)
   let i = 0;
+  paint(frames[0]); // the shots left the mark on the page
   timer = setInterval(() => paint(frames[++i % frames.length]), MS[art.style.motion]);
   const bytes = await gif(shots, S, MS[art.style.motion], () => my !== gen);
   if (bytes) (making = false), (anim = new File([bytes], "pop-art-anymcp.gif", { type: "image/gif" }));
@@ -134,9 +135,10 @@ const reveal = () => {
   cv.hidden = false, ($("pick").hidden = true), ($("tools").hidden = false);
   cv.classList.add("new"), setTimeout(() => cv.classList.remove("new"), 1500);
 };
-// A frame, then the agent's caption burst and our watermark, so what you see is what you save.
+// A frame, then the agent's stickers and caption burst. Our mark goes on only what Save makes (mark()), not the page or a share link.
 function paint(frame) {
   g.putImageData(frame, 0, 0);
+  for (const t of art.style.stickers ?? []) sticker(t);
   const cap = art.style.caption, ink = art.style.ink ?? STYLE.ink;
   if (cap?.text) {
     const [x, y] = (cap.at ?? [0.26, 0.16]).map((v) => v * S), t = cap.text.toUpperCase();
@@ -150,11 +152,27 @@ function paint(frame) {
     (g.lineWidth = 14), g.strokeText(t, 0, 4), (g.fillStyle = cap.color ?? "#e23b3b"), g.fillText(t, 0, 4);
     g.restore();
   }
-  mark();
+}
+// An emoji sticker: die-cut (the emoji's own outline, widened in white) with a comic drop shadow. Cut once per emoji and size.
+const cuts = new Map();
+function sticker({ emoji, at, size, angle = 0 }) {
+  const fs = Math.round(size * S), k = emoji + fs;
+  if (!cuts.has(k)) {
+    const pad = Math.round(fs * 0.08), n = Math.ceil(fs * 1.3) + pad * 2, can = () => Object.assign(document.createElement("canvas"), { width: n, height: n });
+    const e = can(), x = e.getContext("2d"), w = can(), y = w.getContext("2d"), o = can(), z = o.getContext("2d");
+    (x.font = `${fs}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`), (x.textAlign = "center"), (x.textBaseline = "middle"), x.fillText(emoji, n / 2, n / 2 + fs * 0.05);
+    y.drawImage(e, 0, 0), (y.globalCompositeOperation = "source-in"), (y.fillStyle = "#fff"), y.fillRect(0, 0, n, n); // its silhouette, white
+    for (let i = 0; i < 16; i++) z.drawImage(w, Math.cos((i * Math.PI) / 8) * pad, Math.sin((i * Math.PI) / 8) * pad);
+    z.drawImage(e, 0, 0), cuts.set(k, o);
+  }
+  const o = cuts.get(k);
+  g.save(), g.translate(at[0] * S, at[1] * S), g.rotate((angle * Math.PI) / 180);
+  (g.shadowColor = "#17171c"), (g.shadowOffsetX = g.shadowOffsetY = Math.max(4, fs * 0.03)), g.drawImage(o, -o.width / 2, -o.height / 2);
+  g.restore();
 }
 // Our sticker, bottom right: "POP STUDIO" in comic letters (the wordmark's rainbow), then "by anymcp.chat", small, as the site's wordmark.
 const RAINBOW = ["#ff5b7f", "#ffb347", "#3ddc97", "#3fa7ff", "#a77bff"];
-function mark() {
+function mark(g) {
   const P = "POP STUDIO", POP = "900 42px Impact, 'Arial Black', sans-serif", WM = (w) => `${w} 22px Inter, system-ui, sans-serif`;
   g.save(), (g.textAlign = "left"), (g.textBaseline = "alphabetic"), (g.lineJoin = "round");
   const wd = (t, f) => ((g.font = f), g.measureText(t).width), pw = wd(P, POP) + 10, bw = wd("by ", WM(500)), aw = wd("anymcp", WM(600)), cw = wd(".chat", WM(500));
@@ -210,7 +228,12 @@ const canShareFiles = !!navigator.canShare?.({ files: [new File([""], "x.png", {
 $("save").onclick = async () => {
   if (making) return say("Making the GIF, a few seconds… then tap Save again.");
   say("");
-  const f = anim ?? new File([await blob("image/png")], "pop-art-anymcp.png", { type: "image/png" });
+  let f = anim;
+  if (!f) {
+    const c = Object.assign(document.createElement("canvas"), { width: S, height: S }), x = c.getContext("2d");
+    x.drawImage(cv, 0, 0), mark(x);
+    f = new File([await new Promise((ok) => c.toBlob(ok, "image/png"))], "pop-art-anymcp.png", { type: "image/png" });
+  }
   if (canShareFiles) return navigator.share({ files: [f] }).catch(() => {}); // cancelled: nothing to do
   const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(f), download: f.name });
   a.click(), setTimeout(() => URL.revokeObjectURL(a.href), 1000);
