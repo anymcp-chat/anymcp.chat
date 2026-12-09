@@ -24,6 +24,7 @@ button.go{font:inherit;font-weight:600;padding:10px 16px;border-radius:999px;bor
 button.go:hover{background:#33333b}
 button.go.alt{background:#fff;color:#17171c}
 button.go.alt:hover{background:#f4f3ef}
+button.go.icon{width:44px;padding:0;display:inline-grid;place-items:center}
 .back{display:inline-block;padding:10px 0;margin:-10px 0 10px;color:#55555e;font-size:14px;text-decoration:none}
 .back:hover{color:#17171c}
 button.go:focus-visible{outline:2px solid #3d93ff;outline-offset:3px}
@@ -101,7 +102,9 @@ if (mode === null) {
     };
     addEventListener("anymcp:status", (e) => {
       // Download / Share stay after Turn off: the painting is still on the canvas.
-      const save = '<button type="button" class="go alt" id="share">Download</button>' + (canShare ? '<button type="button" class="go alt" id="send">Share</button>' : "");
+      // Icons, not words, so Turn on my agent + both fit one line on a phone.
+      const icon = (d) => '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + d + '"/></svg>';
+      const save = '<button type="button" class="go alt icon" id="share" aria-label="Download" title="Download">' + icon("M12 4v11M7 10l5 5 5-5M5 20h14") + '</button>' + (canShare ? '<button type="button" class="go alt icon" id="send" aria-label="Share" title="Share">' + icon("M12 15V3M8 7l4-4 4 4M6 11H5v10h14V11h-1") + '</button>' : "");
       const on = e.detail.on || e.detail.setup;
       say(on ? '<div class="row">' + save + '<p>Ask your agent for a picture.</p></div>' : '<div class="row"><button type="button" class="go" id="on">Turn on my agent</button>' + save + '</div><p>' + NOTE + '</p>');
       document.getElementById("share").onclick = download;
