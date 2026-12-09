@@ -856,8 +856,8 @@ let pgEnv = null; // this request's env (tenantOf and creds have no env of their
 const pgCreds = () => ({ sprites_api: "https://api.sprites.dev/v1", sprites_token: pgEnv.SPRITES2_TOKEN, beta: true });
 const pgTenant = () => ({
   name: "Pixel canvas", mcpUrl: `${base(pgEnv)}/api/playground/mcp`, mcpName: "canvas", jwksUrl: `${base(pgEnv)}/.well-known/jwks.json`,
-  iss: base(pgEnv), aud: PG_AUD, origins: [base(pgEnv)], confirm: [], model: "sonnet", budgets: {}, schedules: false,
-  instructions: "You paint on the user's 64×64 pixel canvas with the canvas tools. Look at it first (get_canvas), then paint the whole picture in one draw of 64 full rows, as a careful pixel artist would: a clear silhouette with a dark outline, light from one side with two or three shades per colour (the palette has ramps: skin g d h i j, greys 1 l 2 k 0, reds n b 3 m, greens q 6 7 p, blues s 8 t 9, browns u c v), a simple background that sets the subject off, and the subject filling most of the canvas. From a photo, keep what makes it recognisable (hair shape, glasses, clothes, pose, colours) and crop to the subject. Then look again (get_canvas) and fix what reads wrong. Keep replies to a sentence or two.",
+  iss: base(pgEnv), aud: PG_AUD, origins: [base(pgEnv)], confirm: [], model: "opus", budgets: {}, schedules: false, // opus: the visitor's own Claude, and far better at spatial work
+  instructions: "You paint on the user's 64×64 pixel canvas with the canvas tools. Look at it first (get_canvas), then paint the whole picture in one draw of 64 full rows, as a careful pixel artist would: a clear silhouette with a dark outline, light from one side with two or three shades per colour (the palette has ramps: skin g d h i j, greys 1 l 2 k 0, reds n b 3 m, greens q 6 7 p, blues s 8 t 9, browns u c v), a simple background that sets the subject off, and the subject filling most of the canvas. From a photo, keep what makes it recognisable (hair shape, glasses, clothes, pose, colours) and crop to the subject. Then look at the picture get_canvas returns, compare it with what was asked (or the photo), and fix what reads wrong: proportions, the face, colours, edges. Repeat once or twice. Keep replies to a sentence or two.",
 });
 // Egress: the runtime's download and the canvas MCP (this deploy), and Claude (its sign-in; the model goes through the gateway).
 const pgRules = (env) => [new URL(base(env)).host, "api.sprites.dev", "*.anthropic.com", "claude.ai", "*.claude.ai", "claude.com", "*.claude.com"].map((domain) => ({ domain, action: "allow" }));
@@ -889,14 +889,40 @@ const saveCanvas = async (env, sub, rows) => {
   await env.DB.prepare("UPDATE flows SET lock = ? WHERE key = ?").bind(now(), `canvas:${sub}`).run();
 };
 const TOOLS = [
-  { name: "get_canvas", description: `The canvas: 64 rows of 64 characters, top to bottom. Each character is a pixel: ${NAMES}; "." is empty.`, inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } },
+  { name: "get_canvas", description: `The canvas: 64 rows of 64 characters, top to bottom (each a pixel: ${NAMES}; "." is empty), and a picture of it, so you can see how it looks.`, inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } },
   { name: "draw", description: `Paint pixels: rows of characters (${NAMES}), stamped with their top-left at x, y (0 to 63). "." leaves a pixel as it is. 64 full rows at 0, 0 paints the whole canvas.`,
     inputSchema: { type: "object", properties: { rows: { type: "array", items: { type: "string", maxLength: 64 }, maxItems: 64 }, x: { type: "integer", minimum: 0, maximum: 63 }, y: { type: "integer", minimum: 0, maximum: 63 } }, required: ["rows"] } },
   { name: "clear", description: `Fill the whole canvas with one color (${NAMES}), or empty it with ".".`, inputSchema: { type: "object", properties: { color: { type: "string", pattern: "^[0-9a-v.]$" } } } },
 ];
 const text = (s, isError) => ({ content: [{ type: "text", text: s }], ...(isError && { isError: true }) });
+// The canvas as a 256×256 PNG (4 px per pixel, empty as white), so the agent sees what it painted: no dependencies, zlib from CompressionStream.
+const CRC = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
+const crc32 = (b) => { let c = ~0; for (const x of b) c = CRC[(c ^ x) & 255] ^ (c >>> 8); return ~c >>> 0; };
+async function canvasPng(rows) {
+  const S = 4, W = N * S, raw = new Uint8Array(W * (W * 3 + 1));
+  for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
+    const hex = PALETTE[rows[(y / S) | 0][(x / S) | 0]] ?? "#ffffff", o = y * (W * 3 + 1) + 1 + x * 3;
+    for (let i = 0; i < 3; i++) raw[o + i] = parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16);
+  }
+  const z = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream("deflate"))).arrayBuffer());
+  const chunk = (type, data) => {
+    const b = new Uint8Array(12 + data.length), v = new DataView(b.buffer);
+    v.setUint32(0, data.length);
+    b.set(new TextEncoder().encode(type), 4), b.set(data, 8);
+    v.setUint32(8 + data.length, crc32(b.subarray(4, 8 + data.length)));
+    return b;
+  };
+  const ihdr = new Uint8Array(13), hv = new DataView(ihdr.buffer);
+  hv.setUint32(0, W), hv.setUint32(4, W), ihdr.set([8, 2, 0, 0, 0], 8); // 8-bit RGB
+  let bin = "";
+  for (const part of [Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10), chunk("IHDR", ihdr), chunk("IDAT", z), chunk("IEND", new Uint8Array())]) for (const x of part) bin += String.fromCharCode(x);
+  return btoa(bin);
+}
 async function canvasTool(env, sub, name, a = {}) {
-  if (name === "get_canvas") return text((await canvasOf(env, sub)).join("\n"));
+  if (name === "get_canvas") {
+    const rows = await canvasOf(env, sub);
+    return { content: [{ type: "text", text: rows.join("\n") }, { type: "image", data: await canvasPng(rows), mimeType: "image/png" }] };
+  }
   if (name === "clear") {
     const c = a.color ?? ".";
     if (!PX.test(c)) return text("color must be one of 0-9, a-v or .", true);
