@@ -119,3 +119,31 @@ export function frameStyles(s) {
   if (s.motion === "pulse") return [...Array(8).keys()].map((k) => ({ ...s, brightness: Math.min(0.5, Math.max(-0.5, (s.brightness ?? 0) + 0.1 * Math.sin(t(k, 8)))) }));
   return [s];
 }
+// Our sticker, bottom right: "POP ART STUDIO" in comic letters (the wordmark's rainbow), then "by anymcp.chat", small, as the site's wordmark.
+const RAINBOW = ["#ff5b7f", "#ffb347", "#3ddc97", "#3fa7ff", "#a77bff"];
+export function mark(g) {
+  const S = g.canvas.width; // the print is square
+  const P = "POP ART STUDIO", POP = "900 42px Impact, 'Arial Black', sans-serif", WM = (w) => `${w} 22px Inter, system-ui, sans-serif`;
+  g.save(), (g.textAlign = "left"), (g.textBaseline = "alphabetic"), (g.lineJoin = "round");
+  const wd = (t, f) => ((g.font = f), g.measureText(t).width), pw = wd(P, POP) + 10, bw = wd("by ", WM(500)), aw = wd("anymcp", WM(600)), cw = wd(".chat", WM(500));
+  const w = 24 + pw + 14 + bw + aw + cw + 16 + 20, h = 64, x = S - w - 40, y = S - h - 36, base = y + 46;
+  g.fillStyle = "#17171c", g.beginPath(), g.roundRect(x + 5, y + 5, w, h, h / 2), g.fill(); // a comic drop shadow
+  (g.fillStyle = "#fff"), (g.strokeStyle = "#17171c"), (g.lineWidth = 3), g.beginPath(), g.roundRect(x, y, w, h, h / 2), g.fill(), g.stroke();
+  let cx = x + 24;
+  g.font = POP;
+  [...P].forEach((ch, i) => {
+    if (ch === " ") return void (cx += g.measureText(ch).width);
+    const dy = i % 2 ? -3 : 2;
+    (g.lineWidth = 6), (g.strokeStyle = "#17171c"), g.strokeText(ch, cx, base + dy);
+    (g.fillStyle = RAINBOW[i % RAINBOW.length]), g.fillText(ch, cx, base + dy);
+    cx += g.measureText(ch).width + 1;
+  });
+  cx += 14;
+  (g.font = WM(500)), (g.fillStyle = "#767676"), g.fillText("by ", cx, base - 4), (cx += bw);
+  (g.font = WM(600)), (g.fillStyle = "#111"), g.fillText("anymcp", cx, base - 4), (cx += aw);
+  (g.font = WM(500)), (g.fillStyle = "#767676"), g.fillText(".chat", cx, base - 4), (cx += cw + 2);
+  const bar = g.createLinearGradient(cx, 0, cx + 12, 0);
+  RAINBOW.forEach((c, i) => bar.addColorStop(i / (RAINBOW.length - 1), c));
+  (g.fillStyle = bar), g.fillRect(cx, base - 7, 12, 3);
+  g.restore();
+}
