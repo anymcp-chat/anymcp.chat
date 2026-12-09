@@ -175,9 +175,11 @@ function sticker({ emoji, at, size, angle = 0 }) {
   (g.shadowColor = "#17171c"), (g.shadowOffsetX = g.shadowOffsetY = Math.max(4, fs * 0.03)), g.drawImage(o, -o.width / 2, -o.height / 2);
   g.restore();
 }
-const load = async () => {
+const load = async (tries = 0) => {
   if (!sprite) return;
-  const r = await studio("").catch(() => null);
+  const at = sprite, r = await studio("").catch(() => null);
+  if (at !== sprite) return;
+  if (!r?.ok && r?.status !== 401 && tries < 8) return void setTimeout(() => load(tries + 1), 2000); // a Sprite waking from sleep: its runtime takes a few seconds to answer
   const d = r?.ok ? await r.json() : {}, snap = sessionStorage.getItem(SNAP);
   if (d.photos?.length) {
     try { sessionStorage.setItem(SNAP, JSON.stringify(d)); } catch {} // too big for the tab's storage: it just won't carry over
