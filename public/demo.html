@@ -62,6 +62,7 @@ else if (mode === null) {
   document.body.classList.add("scripted");
   document.body.innerHTML = '<main class="page"><h1><small>Sample app</small>Pop Art Studio</h1><p>Its MCP tools turn a photo into a pop-art print, and the agent is the art director: it crops, cuts out, colours and critiques.</p><canvas id="c" width="540" height="540" role="img" aria-label="A pop-art print of a dog"></canvas><div class="try"><a class="go" href="/studio" target="_top">Try it free<span class="wide">&nbsp;with your photo</span></a></div></main>';
   const cv = document.getElementById("c"), g = cv.getContext("2d"), S = cv.width;
+cv.oncontextmenu = (e) => e.preventDefault(); // no "Save image as" on the print
   // The sample photo, as the studio takes one (studio.html's upload): its grey levels at up to 512 px a side.
   const bm = await createImageBitmap(await (await fetch("/studio-demo.jpg")).blob()), x = Object.assign(document.createElement("canvas"), { width: bm.width, height: bm.height }).getContext("2d");
   x.drawImage(bm, 0, 0);

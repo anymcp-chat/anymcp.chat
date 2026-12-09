@@ -61,6 +61,7 @@ button.go:disabled{opacity:.5;cursor:default}
 import { STYLE, render, grey, MS, frameStyles } from "/runtime/canvas.mjs";
 // The live studio: the playground app (tenant "playground"), with an agent of the visitor's own on our Sprites and their own Claude.
 const $ = (id) => document.getElementById(id), cv = $("c"), g = cv.getContext("2d"), S = cv.width;
+cv.oncontextmenu = (e) => e.preventDefault(); // no "Save image as" on the print: Save adds the mark
 const KEY = "anymcp:playground:session", PIECES = "anymcp:pieces";
 const exp = (t) => { try { return JSON.parse(atob(t.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).exp * 1000; } catch { return 0; } };
 let tok = localStorage.getItem(KEY), art = null; // {photos: [{lum: Uint8Array, w, h}], style}
