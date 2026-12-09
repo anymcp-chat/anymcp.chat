@@ -170,10 +170,10 @@ function sticker({ emoji, at, size, angle = 0 }) {
   (g.shadowColor = "#17171c"), (g.shadowOffsetX = g.shadowOffsetY = Math.max(4, fs * 0.03)), g.drawImage(o, -o.width / 2, -o.height / 2);
   g.restore();
 }
-// Our sticker, bottom right: "POP STUDIO" in comic letters (the wordmark's rainbow), then "by anymcp.chat", small, as the site's wordmark.
+// Our sticker, bottom right: "POP ART STUDIO" in comic letters (the wordmark's rainbow), then "by anymcp.chat", small, as the site's wordmark.
 const RAINBOW = ["#ff5b7f", "#ffb347", "#3ddc97", "#3fa7ff", "#a77bff"];
 function mark(g) {
-  const P = "POP STUDIO", POP = "900 42px Impact, 'Arial Black', sans-serif", WM = (w) => `${w} 22px Inter, system-ui, sans-serif`;
+  const P = "POP ART STUDIO", POP = "900 42px Impact, 'Arial Black', sans-serif", WM = (w) => `${w} 22px Inter, system-ui, sans-serif`;
   g.save(), (g.textAlign = "left"), (g.textBaseline = "alphabetic"), (g.lineJoin = "round");
   const wd = (t, f) => ((g.font = f), g.measureText(t).width), pw = wd(P, POP) + 10, bw = wd("by ", WM(500)), aw = wd("anymcp", WM(600)), cw = wd(".chat", WM(500));
   const w = 24 + pw + 14 + bw + aw + cw + 16 + 20, h = 64, x = S - w - 40, y = S - h - 36, base = y + 46;
