@@ -851,7 +851,7 @@ async function drainInbox(env, agent) {
 // Visitors get a session here (POST /api/playground/session, no sign-up) and an agent on a Sprite in our own Sprites 2 org
 // (SPRITES2_TOKEN), with their own Claude: its sign-in becomes a connector in our org that only their Sprite (its label) may use.
 // Sprites, connectors and canvases go after 24 h (the tick, and each new session); at most PG_MAX Sprites at once.
-const PG = "playground", PG_AUD = "anymcp-playground", PG_MAX = 20, PG_TTL = DAY;
+const PG = "playground", PG_AUD = "anymcp-playground", PG_MAX = 20, PG_TTL = DAY, PG_ABANDON = 20 * 60e3;
 let pgEnv = null; // this request's env (tenantOf and creds have no env of their own)
 const pgCreds = () => ({ sprites_api: "https://api.sprites.dev/v1", sprites_token: pgEnv.SPRITES2_TOKEN, beta: true });
 const pgTenant = () => ({
@@ -863,15 +863,18 @@ const pgTenant = () => ({
 const pgRules = (env) => [new URL(base(env)).host, "api.sprites.dev", "*.anthropic.com", "claude.ai", "*.claude.ai", "claude.com", "*.claude.com"].map((domain) => ({ domain, action: "allow" }));
 async function pgSweep(env) {
   const s = sprites(pgCreds()), all = await s.list("ak-pg-");
-  const old = all.filter((x) => now() - (x.created_at_ms ?? Date.parse(x.created_at)) > PG_TTL);
+  const { results } = await env.DB.prepare("SELECT key, data FROM agents WHERE key LIKE 'playground:%'").all();
+  const agents = await Promise.all(results.map(async (r) => ({ key: r.key, sprite: (await open(env, r.data)).sprite })));
+  const done = new Set(agents.map((a) => a.sprite)), age = (x) => now() - (x.created_at_ms ?? Date.parse(x.created_at));
+  // 24 h, or 20 min without an agent: a visitor who left at the Claude sign-in doesn't hold one of the PG_MAX places for a day
+  const old = all.filter((x) => age(x) > PG_TTL || (!done.has(x.name) && age(x) > PG_ABANDON));
   for (const x of old) await s.remove(x.name).catch((e) => console.error("playground sweep:", x.name, e.message));
   const live = new Set(all.filter((x) => !old.includes(x)).map((x) => x.name));
   for (const c of await s.connections()) {
     const n = /^anthropic-(ak-pg-[0-9a-f]{8})$/.exec(c.provider_account_name ?? "")?.[1];
     if (n && !live.has(n)) await s.removeConnection(c.id).catch(() => {});
   }
-  const { results } = await env.DB.prepare("SELECT key, data FROM agents WHERE key LIKE 'playground:%'").all();
-  for (const r of results) if (!live.has((await open(env, r.data)).sprite)) await put(env, "agents", r.key, null);
+  for (const a of agents) if (!live.has(a.sprite)) await put(env, "agents", a.key, null);
   await env.DB.prepare("DELETE FROM flows WHERE key LIKE 'canvas:%' AND lock < ?").bind(now() - PG_TTL - 3600e3).run(); // lock: its last write
 }
 // The canvas: 64 rows of 64 characters, one per pixel: 0-v from the palette, "." empty. (Canvases from before, 32×32, read as empty.)

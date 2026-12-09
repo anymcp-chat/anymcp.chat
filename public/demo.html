@@ -35,7 +35,7 @@ button.go:focus-visible{outline:2px solid #3d93ff;outline-offset:3px}
 // the playground app (tenant "playground"), with an agent of the visitor's own on our Sprites and their own Claude.
 const mode = new URLSearchParams(location.search).get("frame");
 if (mode === null) {
-  document.body.innerHTML = '<main><h1>The real bar on a scripted run</h1><p>Ask for a picture, and the canvas paints it. No sign-in, nothing is saved, until you try it with your own Claude.</p><iframe src="/demo?frame" title="Demo: the anymcp.chat bar painting a pixel canvas"></iframe></main>';
+  document.body.innerHTML = '<main><h1>The real bar on a scripted run</h1><p>Ask for a picture, and the canvas paints it. No sign-in, nothing is saved, until you try it.</p><iframe src="/demo?frame" title="Demo: the anymcp.chat bar painting a pixel canvas"></iframe></main>';
   const w = Object.assign(document.createElement("script"), { src: "https://ak-anymcp-chat-b5dxn.sprites.app/widget.js", defer: true });
   Object.assign(w.dataset, { site: "anymcp-chat", accent: "rainbow", summon: "signed-out" });
   document.body.append(w);
@@ -56,7 +56,7 @@ if (mode === null) {
   const NOTE = "Your agent runs on a Sprite in our Fly.io account for 24 hours, with your own Claude. Your Claude sign-in is saved as a connector in our Fly account that only your Sprite can use, and it's deleted when you turn the agent off or after 24 hours.";
   const bar = Object.assign(document.createElement("script"), { src: "/bar.js" });
   if (!live) {
-    tryEl.innerHTML = '<button type="button" class="go" id="go">Try <span class="wide">it </span>with your<span class="wide"> own</span> Claude</button><p>' + NOTE + '</p>';
+    tryEl.innerHTML = '<button type="button" class="go" id="go">Try it</button><p>' + NOTE + '</p>';
     document.getElementById("go").onclick = () => top.location.assign("/demo?frame=live"); // full screen, not inside the landing page's frame
     addEventListener("anymcp:changed", (e) => paint(e.detail.rows ?? EMPTY));
     Object.assign(bar.dataset, { demo: "", tenant: "demo", accent: "rainbow" });
