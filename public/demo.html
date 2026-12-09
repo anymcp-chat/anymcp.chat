@@ -27,6 +27,10 @@ button.go.alt:hover{background:#f4f3ef}
 .back{display:inline-block;padding:10px 0;margin:-10px 0 10px;color:#55555e;font-size:14px;text-decoration:none}
 .back:hover{color:#17171c}
 button.go:focus-visible{outline:2px solid #3d93ff;outline-offset:3px}
+/* the live playground: one centred column beside (or above) the bar's panel, the canvas as big as fits the screen */
+body:not(.scripted) .page{max-width:600px;margin:0 auto}
+body:not(.scripted) canvas{width:min(100%,560px,calc(100vh - 300px));min-width:min(100%,280px)}
+.try:has(#share){display:flex;align-items:center;gap:16px;max-width:none}.try:has(#share) p{margin:0}
 /* the scripted demo: Try beside the title, so it fits the landing page's frame (600px) */
 .scripted .page{display:grid;grid-template-columns:1fr auto;align-items:center;column-gap:12px}.scripted .page>p,.scripted canvas{grid-column:1/-1}.scripted .try{grid-row:1;grid-column:2;margin:0}.scripted .try p{display:none}
 /* phones: the scripted demo's bar panel covers the frame's lower 40% (bar.js), so the canvas goes in the top 60% */
@@ -95,7 +99,7 @@ if (mode === null) {
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     };
     addEventListener("anymcp:status", (e) => {
-      if (e.detail.on || e.detail.setup) return say('<button type="button" class="go alt" id="share">Save / Share</button><p>Ask the bar below for a picture.</p>'), (document.getElementById("share").onclick = share);
+      if (e.detail.on || e.detail.setup) return say('<button type="button" class="go alt" id="share">Save / Share</button><p>Ask your agent for a picture.</p>'), (document.getElementById("share").onclick = share);
       say('<button type="button" class="go" id="on">Turn on my agent</button><p>' + NOTE + '</p>');
       document.getElementById("on").onclick = () => anymcp.enable(tok);
     });
