@@ -53,7 +53,6 @@ h3{font-size:15px;font-weight:600;margin:0 0 6px}
 .lead{font-size:clamp(17px,2vw,19px);color:var(--mute);max-width:36em;margin:0 auto}
 .sub{color:var(--mute);max-width:34em;margin:0 auto}
 .hero{padding:72px 0 64px}
-.actions{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-top:32px}
 .snippet{max-width:760px;margin:48px auto 0;border:1px solid var(--line);border-radius:14px;background:var(--bg2);text-align:left;box-shadow:0 1px 0 rgba(0,0,0,.02),0 12px 40px -20px rgba(23,23,28,.18)}
 .snippet-bar{display:flex;align-items:center;justify-content:space-between;padding:8px 8px 8px 16px;border-bottom:1px solid var(--line);font:500 12px var(--mono);color:var(--mute)}
 .snippet pre{margin:0;padding:16px;overflow-x:auto;font:13px/1.7 var(--mono);font-variant-ligatures:none}
@@ -89,7 +88,7 @@ code{font:.9em var(--mono);font-variant-ligatures:none;background:var(--bg2);bor
 footer{border-top:1px solid var(--line);padding:40px 24px 56px;text-align:center;font-size:14px;color:var(--mute)}
 footer .logo{margin-bottom:12px}
 @media (max-width:640px){
-  section{padding:64px 0}.hero{padding:32px 0 48px}.mark{width:4.5rem;height:4.5rem}h1{margin-bottom:16px}.actions{margin-top:24px}
+  section{padding:64px 0}.hero{padding:32px 0 48px}.mark{width:4.5rem;height:4.5rem}h1{margin-bottom:16px}
   .cards{grid-template-columns:1fr}
   .snippet pre{font-size:12px}
   .demo{height:740px}
@@ -110,9 +109,6 @@ footer .logo{margin-bottom:12px}
     <svg class="mark" viewBox="5.75 6.45 20 20" role="img" aria-label="anymcp.chat"><defs><linearGradient id="hm-r" x1="16" x2="41" gradientUnits="userSpaceOnUse" spreadMethod="repeat"><stop stop-color="#ff5b7f"/><stop offset=".2" stop-color="#ffb347"/><stop offset=".4" stop-color="#3ddc97"/><stop offset=".6" stop-color="#3fa7ff"/><stop offset=".8" stop-color="#a77bff"/><stop offset="1" stop-color="#ff5b7f"/></linearGradient><clipPath id="hm-b"><rect x="16" y="20.2" width="9" height="2.2" rx=".7"/></clipPath></defs><path d="M11.5 10.5Q12 15.5 16.5 16 12 16.5 11.5 21.5 11 16.5 6.5 16 11 15.5 11.5 10.5Z" fill="currentColor"/><g class="hm-c" clip-path="url(#hm-b)"><rect class="hm-d" x="-9" y="20.2" width="34" height="2.2" fill="url(#hm-r)"/></g></svg>
     <h1>An <span class="grad">embedded agent</span> for any web app with an MCP server</h1>
     <p class="lead">Each user gets a Claude agent, on their own Claude plan or on your API key: you decide. It works only through your MCP tools.</p>
-    <div class="actions">
-      <a class="btn primary" href="/studio">Try it</a>
-    </div>
     <p class="eyebrow demo-label">Demo · the bar in a sample app</p>
     <iframe class="demo" src="/demo?frame" title="Demo: the anymcp.chat bar art-directing a pop-art print" loading="lazy"></iframe>
     <p class="eyebrow extras-label">Beyond the demo, when you turn them on</p>
