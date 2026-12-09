@@ -321,8 +321,8 @@ addEventListener("anymcp:status", (e) => {
   if (view === "off" && auto && !e.detail.setup) return (auto = false), queue(); // later (turned off, the hour over): a tap
   auto = false;
   shown = view;
-  $("try").innerHTML = on ? '<p>Attach a photo in the chat (or ask your agent to paint one), then ask it: “Make a four-panel grid”, “Comic book, with a POW”, “Louder colours”.</p>' : (art ? MORE : "") + '<button type="button" class="go' + (art ? " alt" : "") + '" id="on">' + (art ? "Start another free session" : "Start free") + "</button><p>" + NOTE + "</p>";
-  if (!on) ($("on").onclick = queue), art && ($("more").onclick = own);
+  $("try").innerHTML = on ? '<p>Attach a photo in the chat (or ask your agent to paint one), then ask it: “Make a four-panel grid”, “Comic book, with a POW”, “Louder colours”.</p>' : art ? "<p>This session has ended.</p>" + MORE : '<button type="button" class="go" id="on">Start free</button><p>' + NOTE + "</p>"; // after a free session: only their own accounts
+  if (!on) art ? ($("more").onclick = own) : ($("on").onclick = queue);
 });
 (async () => {
   if (!tok || exp(tok) < Date.now() + 60e3) {
