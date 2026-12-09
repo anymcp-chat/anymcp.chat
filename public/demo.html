@@ -30,7 +30,7 @@ button.go:focus-visible{outline:2px solid #3d93ff;outline-offset:3px}
 /* the live playground: one centred column beside (or above) the bar's panel, the canvas as big as fits the screen */
 body:not(.scripted) .page{max-width:600px;margin:0 auto}
 body:not(.scripted) canvas{width:min(100%,560px,calc(100vh - 300px));min-width:min(100%,280px)}
-.try:has(#share){display:flex;flex-wrap:wrap;align-items:center;gap:12px;max-width:none}.try:has(#share) p{margin:0}
+.try:has(#share){max-width:none}.try>p{max-width:440px}.try .row{display:flex;flex-wrap:wrap;align-items:center;gap:12px}.try .row p{margin:0}
 /* the scripted demo: Try beside the title, so it fits the landing page's frame (600px) */
 .scripted .page{display:grid;grid-template-columns:1fr auto;align-items:center;column-gap:12px}.scripted .page>p,.scripted canvas{grid-column:1/-1}.scripted .try{grid-row:1;grid-column:2;margin:0}.scripted .try p{display:none}
 /* phones: the scripted demo's bar panel covers the frame's lower 40% (bar.js), so the canvas goes in the top 60% */
@@ -102,9 +102,13 @@ if (mode === null) {
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     };
     addEventListener("anymcp:status", (e) => {
-      if (e.detail.on || e.detail.setup) return say('<button type="button" class="go alt" id="share">Download</button>' + (canShare ? '<button type="button" class="go alt" id="send">Share</button>' : "") + '<p>Ask your agent for a picture.</p>'), (document.getElementById("share").onclick = download), canShare && (document.getElementById("send").onclick = share);
-      say('<button type="button" class="go" id="on">Turn on my agent</button><p>' + NOTE + '</p>');
-      document.getElementById("on").onclick = () => anymcp.enable(tok);
+      // Download / Share stay after Turn off: the painting is still on the canvas.
+      const save = '<button type="button" class="go alt" id="share">Download</button>' + (canShare ? '<button type="button" class="go alt" id="send">Share</button>' : "");
+      const on = e.detail.on || e.detail.setup;
+      say(on ? '<div class="row">' + save + '<p>Ask your agent for a picture.</p></div>' : '<div class="row"><button type="button" class="go" id="on">Turn on my agent</button>' + save + '</div><p>' + NOTE + '</p>');
+      document.getElementById("share").onclick = download;
+      if (canShare) document.getElementById("send").onclick = share;
+      if (!on) document.getElementById("on").onclick = () => anymcp.enable(tok);
     });
     (async () => {
       if (!tok || exp(tok) < Date.now() + 60e3) {
