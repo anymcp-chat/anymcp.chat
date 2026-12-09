@@ -51,7 +51,6 @@ h1{font-size:clamp(38px,6.4vw,64px);line-height:1.08;letter-spacing:-.025em;font
 h2{font-size:clamp(28px,4vw,38px);line-height:1.15;letter-spacing:-.025em;font-weight:600;margin:0 0 14px}
 h3{font-size:15px;font-weight:600;margin:0 0 6px}
 .lead{font-size:clamp(17px,2vw,19px);color:var(--mute);max-width:36em;margin:0 auto}
-.sub{color:var(--mute);max-width:34em;margin:0 auto}
 .hero{padding:72px 0 64px}
 .snippet{max-width:760px;margin:48px auto 0;border:1px solid var(--line);border-radius:14px;background:var(--bg2);text-align:left;box-shadow:0 1px 0 rgba(0,0,0,.02),0 12px 40px -20px rgba(23,23,28,.18)}
 .snippet-bar{display:flex;align-items:center;justify-content:space-between;padding:8px 8px 8px 16px;border-bottom:1px solid var(--line);font:500 12px var(--mono);color:var(--mute)}
@@ -65,13 +64,8 @@ code{font:.9em var(--mono);font-variant-ligatures:none;background:var(--bg2);bor
 .flow li{width:100%;padding:16px 20px;border:1px solid transparent;border-radius:14px;background:linear-gradient(#fff,#fff) padding-box,var(--rainbow) border-box;text-align:center;font-size:15px;color:var(--mute)}
 .flow li b{display:block;color:var(--fg);margin-bottom:2px}
 .flow li.plain{background:#fff;border-color:var(--line)}
-.flow .link{display:flex;flex-direction:column;align-items:center;height:56px;justify-content:center;font:500 11px var(--mono);color:#707070;letter-spacing:.04em;border:0;background:none;padding:0;position:relative}
+.flow .link{height:32px;border:0;background:none;padding:0;position:relative}
 .flow .link::before{content:"";position:absolute;left:50%;top:0;bottom:0;border-left:1px dashed #c9c7c2}
-.flow .link span{position:relative;background:var(--bg);padding:2px 8px}
-.extras-label{margin:28px 0 0}
-.extras{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;list-style:none;padding:0;margin:12px auto 0;max-width:820px}
-.extras li{border:1px solid var(--line);border-radius:999px;padding:6px 14px;background:#fff;font-size:14px;color:var(--mute)}
-.extras b{color:var(--fg);font-weight:600}
 .cards{display:grid;grid-template-columns:repeat(2,1fr);gap:14px;max-width:820px;margin:44px auto 0}
 .card{border:1px solid var(--line);border-radius:14px;padding:22px;background:#fff;text-align:left}
 .card p{margin:0;color:var(--mute);font-size:15px}
@@ -111,15 +105,6 @@ footer .logo{margin-bottom:12px}
     <p class="lead">Each user gets a Claude agent, on their own Claude plan or on your API key: you decide. It works only through your MCP tools.</p>
     <p class="eyebrow demo-label">Demo · the bar in a sample app</p>
     <iframe class="demo" src="/demo?frame" title="Demo: the anymcp.chat bar art-directing a pop-art print" loading="lazy"></iframe>
-    <p class="eyebrow extras-label">Beyond the demo, when you turn them on</p>
-    <ul class="extras">
-      <li><b>A browser</b> that fills in forms</li>
-      <li><b>Gmail and Calendar</b>, on the user's sign-in</li>
-      <li><b>Other MCPs and skills</b> you allow</li>
-      <li><b>Scheduled runs</b>, like every weekday at 9</li>
-      <li><b>News</b> from your server</li>
-      <li><b>Agents messaging</b> each other</li>
-    </ul>
     <div class="snippet">
       <div class="snippet-bar"><span>Paste into Claude Code, Codex or Cursor</span><button class="btn sm" type="button" id="copy">Copy</button></div>
 <pre id="code" style="white-space:pre-wrap">Add anymcp.chat to this app. Follow https://anymcp.chat/skill.md</pre>
@@ -132,16 +117,15 @@ footer .logo{margin-bottom:12px}
   <div class="wrap">
     <p class="eyebrow">How it works</p>
     <h2>Their agent. Your tools.</h2>
-    <p class="sub">Each user's agent runs on its own computer in the cloud, with their own Claude account or your API key.</p>
     <ol class="flow">
       <li class="plain"><b>The user turns it on</b>in your app's settings. It's optional: your app works unchanged without it.</li>
-      <li class="link" aria-hidden="true"><span>sign in</span></li>
+      <li class="link" aria-hidden="true"></li>
       <li><b>Fly.io and Claude</b>Their agent runs on their own Fly Sprite, with their own Claude account. Or you pay: one tap, on your key.</li>
-      <li class="link" aria-hidden="true"><span>plain words</span></li>
+      <li class="link" aria-hidden="true"></li>
       <li class="plain"><b>"Shorten my headline"</b>They ask in plain words.</li>
-      <li class="link" aria-hidden="true"><span>your MCP</span></li>
-      <li><b>Only your tools, as that user</b>The agent calls your MCP's tools and can search the web, plus any extra tools you let users connect.</li>
-      <li class="link" aria-hidden="true"><span>changed</span></li>
+      <li class="link" aria-hidden="true"></li>
+      <li><b>Only your tools, as that user</b>The agent calls your MCP's tools and can search and read the web, plus any extra tools you let users connect.</li>
+      <li class="link" aria-hidden="true"></li>
       <li class="plain"><b>Their data changes</b>and your page refreshes, right where they're looking.</li>
     </ol>
   </div>
@@ -166,18 +150,10 @@ footer .logo{margin-bottom:12px}
     <h2>Your MCP is the boundary.</h2>
     <div class="cards">
       <div class="card"><div class="ic" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg></div><h3>Only what the token allows</h3><p>The agent can do exactly what that user's own token lets it do. No more.</p></div>
-      <div class="card"><div class="ic" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M4.929 4.929 19.07 19.071"/></svg></div><h3>No shell or files</h3><p>Claude is limited to your MCP's tools, web search and the extra tools you allow.</p></div>
+      <div class="card"><div class="ic" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M4.929 4.929 19.07 19.071"/></svg></div><h3>No shell unless they ask</h3><p>Claude gets your MCP's tools, the web and the extras you allow. A shell, for debugging, stays off until the user turns it on, and never runs on your key.</p></div>
       <div class="card"><div class="ic" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></div><h3>"Yes" first</h3><p>Sensitive tools you list, like publishing or contacting people, and opening web pages need the user's "Yes".</p></div>
       <div class="card"><div class="ic" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg></div><h3>Keys stay out of reach</h3><p>Users' Claude credentials stay in their own Sprite, never with anymcp.chat or your app. Your API key, if you pay, never reaches a Sprite.</p></div>
     </div>
-  </div>
-</section>
-
-<section class="center" id="bars">
-  <div class="wrap">
-    <p class="eyebrow">Plays well with others</p>
-    <h2>Room for more than one bar.</h2>
-    <p class="sub">The bar follows <a href="https://github.com/anymcp-chat/agentbar.md" target="_blank" rel="noopener">agentbar.md</a>, a small open standard so several chat bars can share one page without clashing.</p>
   </div>
 </section>
 
@@ -197,6 +173,7 @@ footer .logo{margin-bottom:12px}
         <li><b>Browser</b>: the agent fills in web forms for the user and waits for their OK before it submits.</li>
         <li><b>Secret cards</b>: the agent asks for API keys with a card; the key goes straight to your app.</li>
       </ul><p>And one that's on unless you set <code>schedules: false</code>: <b>scheduled runs</b>, where users ask their agent to do something at set times, like checking messages every weekday at 9. Details in <a href="/skill.md">skill.md</a>.</p></details>
+      <details><summary>Can it share a page with other chat bars?</summary><p>Yes. The bar follows <a href="https://github.com/anymcp-chat/agentbar.md" target="_blank" rel="noopener">agentbar.md</a>, a small open standard so several chat bars can share one page without clashing.</p></details>
       <details><summary>How do I get it?</summary><p>Paste the prompt at the top into your coding agent. There's no signup: anymcp.chat reads <code>/.well-known/anymcp.json</code> from your domain, and serving that file is how we know the app is yours.</p></details>
     </div>
   </div>

@@ -52,30 +52,17 @@ else if (mode === null) {
   document.body.append(w);
 } else {
   document.body.classList.add("scripted");
-  document.body.innerHTML = '<main class="page"><h1><small>Sample app</small>Pop Art Studio</h1><p>A sample app whose MCP tools turn a photo into a pop-art print. The agent is the art director: it crops, cuts out, colours and critiques.</p><canvas id="c" width="540" height="540" role="img" aria-label="A pop-art print of a dog"></canvas><div class="try"><a class="go" href="/studio" target="_top">Try it<span class="wide"> with your photo</span></a></div></main>';
+  document.body.innerHTML = '<main class="page"><h1><small>Sample app</small>Pop Art Studio</h1><p>A sample app whose MCP tools turn a photo into a pop-art print. The agent is the art director: it crops, cuts out, colours and critiques. Try it on your own photo: free, no sign-in.</p><canvas id="c" width="540" height="540" role="img" aria-label="A pop-art print of a dog"></canvas><div class="try"><a class="go" href="/studio" target="_top">Try it free<span class="wide">&nbsp;with your photo</span></a></div></main>';
   const cv = document.getElementById("c"), g = cv.getContext("2d"), S = cv.width;
   // The sample photo, as the studio takes one (studio.html's upload): its grey levels at up to 512 px a side.
   const bm = await createImageBitmap(await (await fetch("/studio-demo.jpg")).blob()), x = Object.assign(document.createElement("canvas"), { width: bm.width, height: bm.height }).getContext("2d");
   x.drawImage(bm, 0, 0);
   const photo = { lum: grey(x.getImageData(0, 0, bm.width, bm.height).data, bm.width * bm.height), w: bm.width, h: bm.height };
   // Each step's style merges into the last, as the studio's tools do; {} starts over (the photo before any art direction).
-  let style = {}, timer = 0;
-  const paint = () => {
-    clearInterval(timer);
-    const fs = matchMedia("(prefers-reduced-motion: reduce)").matches ? [style] : frameStyles(style), frames = fs.map((st) => new ImageData(render([photo], st, S), S)); // motion: a loop, as the studio draws it
-    let i = 0;
-    g.putImageData(frames[0], 0, 0);
-    if (frames.length > 1) timer = setInterval(() => g.putImageData(frames[++i % frames.length], 0, 0), MS[style.motion]);
-    cv.classList.add("new"), setTimeout(() => cv.classList.remove("new"), 1500);
-  };
-  paint();
-  addEventListener("anymcp:changed", (e) => ((style = e.detail.style ? { ...style, ...e.detail.style } : {}), paint()));
-  const bar = Object.assign(document.createElement("script"), { src: "/bar.js" });
-  Object.assign(bar.dataset, { demo: "", tenant: "demo", accent: "rainbow" });
-  bar.onload = () => anymcp.demo([
-    { change: {} }, // each loop starts from the photo as it came in
+  const scene = [
     { user: "Make my dog a pop-art print", file: "my-dog.jpg" },
     { tools: ["upload_photo"], ms: 1200 },
+    { change: {} }, // the photo as it came in: each loop starts over from it
     { tools: ["crop_photo"], ms: 1500 },
     { change: { tool: "crop_photo", style: {"crop": [0.1, 0.22, 0.8], "contrast": 1.5, "brightness": 0.5, "dots": 64} } },
     { tools: ["remove_background"], ms: 1800 },
@@ -95,7 +82,22 @@ else if (mode === null) {
     { tools: ["add_motion"], ms: 1200 },
     { change: { tool: "add_motion", style: { motion: "flicker" } } },
     { assistant: "He flicks through the four palettes now. Save makes a looping GIF." },
-  ], { loop: true });
+  ];
+  // The page opens on the finished print (every step's style), so the first look is the art, not the plain photo.
+  let style = scene.reduce((st, x) => (x.change?.style ? { ...st, ...x.change.style } : st), {}), timer = 0;
+  const paint = () => {
+    clearInterval(timer);
+    const fs = matchMedia("(prefers-reduced-motion: reduce)").matches ? [style] : frameStyles(style), frames = fs.map((st) => new ImageData(render([photo], st, S), S)); // motion: a loop, as the studio draws it
+    let i = 0;
+    g.putImageData(frames[0], 0, 0);
+    if (frames.length > 1) timer = setInterval(() => g.putImageData(frames[++i % frames.length], 0, 0), MS[style.motion]);
+    cv.classList.add("new"), setTimeout(() => cv.classList.remove("new"), 1500);
+  };
+  paint();
+  addEventListener("anymcp:changed", (e) => ((style = e.detail.style ? { ...style, ...e.detail.style } : {}), paint()));
+  const bar = Object.assign(document.createElement("script"), { src: "/bar.js" });
+  Object.assign(bar.dataset, { demo: "", tenant: "demo", accent: "rainbow" });
+  bar.onload = () => anymcp.demo(scene, { loop: true });
   document.body.append(bar);
 }
 </script>
