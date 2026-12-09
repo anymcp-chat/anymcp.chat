@@ -59,6 +59,7 @@ h3{font-size:15px;font-weight:600;margin:0 0 6px}
 .snippet pre{margin:0;padding:16px;overflow-x:auto;font:13px/1.7 var(--mono);font-variant-ligatures:none}
 .snippet .t{color:#a3368d}.snippet .a{color:#1c6fd1}.snippet .s{color:#1d7f46}
 .demo{display:block;width:100%;max-width:1000px;height:600px;margin:48px auto 0;border:1px solid var(--line);border-radius:14px;background:#fff;box-shadow:0 1px 0 rgba(0,0,0,.02),0 12px 40px -20px rgba(23,23,28,.18)}
+.demo-label{margin:48px 0 12px}.demo-label+.demo{margin-top:0}
 .note{font-size:14px;color:var(--mute);margin:14px auto 0;max-width:760px}
 code{font:.9em var(--mono);font-variant-ligatures:none;background:var(--bg2);border:1px solid var(--line);border-radius:5px;padding:1px 5px}
 .flow{list-style:none;padding:0;margin:48px auto 0;max-width:440px;display:flex;flex-direction:column;align-items:center}
@@ -87,7 +88,7 @@ footer .logo{margin-bottom:12px}
   section{padding:64px 0}.hero{padding:32px 0 48px}.mark{width:4.5rem;height:4.5rem}h1{margin-bottom:16px}.actions{margin-top:24px}
   .cards{grid-template-columns:1fr}
   .snippet pre{font-size:12px}
-  .demo{height:520px}
+  .demo{height:740px}
 }
 @media (prefers-reduced-motion:reduce){.grad,.logo i,.wm-d,.hm-d,.hm-c{animation:none}html{scroll-behavior:auto}.btn{transition:none}}
 </style>
@@ -108,7 +109,8 @@ footer .logo{margin-bottom:12px}
     <div class="actions">
       <a class="btn primary" href="https://minmax.page" target="_blank" rel="noopener">See it on <span class="wordmark"><svg aria-hidden="true"><use href="#mm"/></svg><span class="vh">m</span>inmax.page</span></a>
     </div>
-    <iframe class="demo" src="/demo?frame" title="Demo: the anymcp.chat bar editing an example page (made up, nothing is saved)" loading="lazy"></iframe>
+    <p class="eyebrow demo-label">Demo · the bar in a sample app</p>
+    <iframe class="demo" src="/demo?frame" title="Demo: the anymcp.chat bar painting a pixel canvas" loading="lazy"></iframe>
     <div class="snippet">
       <div class="snippet-bar"><span>Paste into Claude Code, Codex or Cursor</span><button class="btn sm" type="button" id="copy">Copy</button></div>
 <pre id="code" style="white-space:pre-wrap">Add anymcp.chat to this app. Follow https://anymcp.chat/skill.md</pre>

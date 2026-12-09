@@ -58,19 +58,21 @@ export function mint(identityAssertion) {
 }
 
 /** A Sprites API client for one set of minted tokens. */
-export function sprites({ sprites_api, sprites_token }) {
+// beta: a Sprites 2 org (the playground's), whose API wants its version header on every call.
+export function sprites({ sprites_api, sprites_token, beta }) {
+  const B = beta ? { "Sprites-Api-Beta": "2026-12-01" } : {};
   const call = async (method, path, body) =>
     json(
       await fetch(`${sprites_api}${path}`, {
         method,
-        headers: { Authorization: `Bearer ${sprites_token}`, ...(body ? { "Content-Type": "application/json" } : {}) },
+        headers: { Authorization: `Bearer ${sprites_token}`, ...B, ...(body ? { "Content-Type": "application/json" } : {}) },
         body: body ? JSON.stringify(body) : undefined,
       }),
       `sprites ${method} ${path}`,
     );
   return {
     get: (name) => call("GET", `/sprites/${name}`).then((d) => d.data ?? d),
-    create: (name) => call("POST", "/sprites", { name }).then((d) => d.data ?? d),
+    create: (name, extra) => call("POST", "/sprites", { name, ...extra }).then((d) => d.data ?? d),
     remove: (name) => call("DELETE", `/sprites/${name}`),
     list: (prefix) => call("GET", `/sprites?prefix=${encodeURIComponent(prefix)}&max_results=500`).then((d) => d.sprites ?? []),
     setPublic: (name) => call("PUT", `/sprites/${name}`, { url_settings: { auth: "public" } }),
@@ -78,11 +80,15 @@ export function sprites({ sprites_api, sprites_token }) {
     connections: () => call("GET", "/oauth/connections").then((d) => d.connections ?? d.data ?? d),
     removeConnection: (id) => call("DELETE", `/oauth/connections/${id}`),
     setPolicy: (id, namePrefix) => call("PUT", `/oauth/connections/${id}`, { access_policy: { name_prefix: namePrefix } }),
+    // Sprites 2 only: egress rules, and short-lived org tokens (a child of ours that we revoke once used).
+    network: (name, rules) => call("POST", `/sprites/${name}/policy/network`, { rules }),
+    mint: (ttl) => call("POST", "/tokens", { ttl }),
+    revoke: (id) => call("DELETE", `/tokens/${encodeURIComponent(id)}`),
     /** Start `bash -c script` as a detached session that runs on after we disconnect (up to maxRun); resolves once it exists.
      * A session printing output keeps the Sprite awake with no request open. Cloudflare's fetch Upgrade, as its WebSocket can't set headers. */
     async detach(name, script, { maxRun = "3h" } = {}) {
       const q = new URLSearchParams([["cmd", "bash"], ["cmd", "-c"], ["cmd", script], ["max_run_after_disconnect", maxRun]]);
-      const res = await fetch(`${sprites_api}/sprites/${name}/exec?${q}`, { headers: { Upgrade: "websocket", Authorization: `Bearer ${sprites_token}` } });
+      const res = await fetch(`${sprites_api}/sprites/${name}/exec?${q}`, { headers: { Upgrade: "websocket", Authorization: `Bearer ${sprites_token}`, ...B } });
       const ws = res.webSocket;
       if (!ws) await json(res, `sprites detach ${name}`).then(() => Promise.reject(new Error(`sprites detach ${name}: no WebSocket (${res.status})`)));
       ws.accept();
@@ -101,7 +107,7 @@ export function sprites({ sprites_api, sprites_token }) {
       const q = new URLSearchParams([["cmd", "bash"], ["cmd", "-lc"], ["cmd", script]]);
       const res = await fetch(`${sprites_api}/sprites/${name}/exec?${q}`, {
         method: "POST",
-        headers: { Authorization: `Bearer ${sprites_token}` },
+        headers: { Authorization: `Bearer ${sprites_token}`, ...B },
         signal: AbortSignal.timeout(timeoutMs),
       });
       if (!res.ok) await json(res, `sprites exec ${name}`);

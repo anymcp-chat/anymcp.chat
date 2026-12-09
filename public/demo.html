@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<title>The anymcp.chat bar on a scripted run</title>
+<title>The anymcp.chat bar on a pixel canvas</title>
 <meta name="robots" content="noindex">
 <style>
 body{margin:0;font:16px/1.6 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#17171c;background:#fff}
@@ -12,44 +12,103 @@ main{max-width:1100px;margin:0 auto;padding:40px 24px}
 h1{font-size:28px;letter-spacing:-.02em;margin:0 0 6px}
 p{color:#55555e;margin:0 0 24px}
 iframe{display:block;width:100%;height:640px;border:1px solid #e7e5e1;border-radius:14px}
-.page{padding:48px 40px}
+.page{padding:36px 40px}
 .page h1{font-size:34px}
-.cv{transition:background .6s}
-.cv.new{background:#fff3b0}
-.cv h2{font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:#55555e;margin:28px 0 8px}
-.cv ul{margin:0;padding-left:20px;color:#17171c}
-.empty{color:#707070}
+.page h1 small{display:block;font-size:11px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:#55555e;line-height:1.6}
+canvas{display:block;width:min(100%,352px);aspect-ratio:1;image-rendering:pixelated;border-radius:10px;border:1px solid #e7e5e1;transition:box-shadow .6s}
+canvas.new{box-shadow:0 0 0 4px #fff3b0}
+.try{margin-top:20px;max-width:440px}
+.try p{font-size:14px;margin:8px 0 0}
+.try a{color:inherit}
+button.go{font:inherit;font-weight:600;padding:10px 16px;border-radius:999px;border:1px solid #17171c;background:#17171c;color:#fff;cursor:pointer;min-height:44px}
+button.go:hover{background:#33333b}
+button.go.alt{background:#fff;color:#17171c}
+button.go.alt:hover{background:#f4f3ef}
+button.go:focus-visible{outline:2px solid #3d93ff;outline-offset:3px}
+/* phones: the scripted demo's bar panel covers the frame's lower 40% (bar.js), so the canvas goes in the top 60% */
+@media (max-width:640px){.scripted .page{padding:16px;display:grid;grid-template-columns:1fr auto;align-items:center;gap:12px}.scripted .page h1{font-size:22px;margin:0;white-space:nowrap}.scripted .wide{display:none}.scripted .page>p,.scripted .try p{display:none}.scripted .try{grid-row:1;grid-column:2;margin:0}.scripted button.go{font-size:14px;padding:0 16px;white-space:nowrap}.scripted canvas{grid-column:1/-1;justify-self:center;width:auto;height:calc(60vh - 92px);max-width:100%}}
 </style>
 </head>
 <body>
 <script>
-// /demo frames itself; /demo?frame is the made-up page with the bar on a scripted run.
-if (location.search !== "?frame") {
-  document.body.innerHTML = '<main><h1>The real bar on a scripted run</h1><p>Attach a CV, and the page fills in. A made-up example: no sign-in, nothing is saved.</p><iframe src="/demo?frame" title="Demo: the anymcp.chat bar editing an example page" loading="lazy"></iframe></main>';
+// /demo frames itself. /demo?frame: the pixel canvas with the bar on a scripted run; /demo?frame=live: the real thing,
+// the playground app (tenant "playground"), with an agent of the visitor's own on our Sprites and their own Claude.
+const mode = new URLSearchParams(location.search).get("frame");
+if (mode === null) {
+  document.body.innerHTML = '<main><h1>The real bar on a scripted run</h1><p>Ask for a picture, and the canvas paints it. No sign-in, nothing is saved, until you try it with your own Claude.</p><iframe src="/demo?frame" title="Demo: the anymcp.chat bar painting a pixel canvas"></iframe></main>';
   const w = Object.assign(document.createElement("script"), { src: "https://ak-anymcp-chat-b5dxn.sprites.app/widget.js", defer: true });
   Object.assign(w.dataset, { site: "anymcp-chat", accent: "rainbow", summon: "signed-out" });
   document.body.append(w);
 } else {
-  document.body.innerHTML = '<main class="page"><h1>Maya Okafor</h1><p class="empty" id="empty">Nothing here yet.</p><div class="cv" id="cv" hidden><p>Lead engineer, Payments at Northwind. Lisbon, Portugal</p><p>I build payment systems people never have to think about. At Northwind I lead the team behind checkout and payouts in 30 countries.</p><h2>Experience</h2><ul><li>Lead engineer, Payments, Northwind, 2023 to now</li><li>Senior engineer, Checkout, Tidewater, 2019 to 2023</li><li>Engineer, Billing, Harbor Labs, 2016 to 2019</li></ul><h2>Skills</h2><p>TypeScript, Go, Postgres, Stripe, team leadership</p></div><p class="empty">Maya is made up.</p></main>';
-  addEventListener("anymcp:changed", (e) => {
-    const cv = document.getElementById("cv");
-    cv.hidden = !e.detail.filled;
-    document.getElementById("empty").hidden = e.detail.filled;
-    cv.classList.toggle("new", e.detail.filled);
+  const live = mode === "live";
+  document.body.classList.toggle("scripted", !live);
+  document.body.innerHTML = '<main class="page"><h1><small>Sample app</small>Pixel canvas</h1><p>A tiny app whose MCP server has three tools: read the canvas, paint on it, clear it.</p><canvas id="c" width="64" height="64" role="img" aria-label="A pixel canvas"></canvas><div class="try" id="try"></div></main>';
+  const PALETTE = { 0: "#1b1b1f", 1: "#ffffff", 2: "#8a8f98", 3: "#e23b3b", 4: "#ff8a3d", 5: "#ffd23f", 6: "#3ddc84", 7: "#1f7a4d", 8: "#3fa7ff", 9: "#1d3b8f", a: "#a77bff", b: "#ff6fb5", c: "#8b5a2b", d: "#f2c9a0", e: "#6ee7e7", f: "#5a2d82" };
+  const cv = document.getElementById("c"), g = cv.getContext("2d"), tryEl = document.getElementById("try");
+  function paint(rows) {
+    cv.width = cv.height = rows.length; // the scripted demo's fox is 32×32, the live canvas 64×64
+    rows.forEach((r, y) => [...r].forEach((ch, x) => ((g.fillStyle = PALETTE[ch] ?? ((x + y) % 2 ? "#f4f3ef" : "#fbfaf7")), g.fillRect(x, y, 1, 1))));
+    cv.classList.add("new");
     setTimeout(() => cv.classList.remove("new"), 1500);
-  });
+  }
+  const EMPTY = Array(32).fill(".".repeat(32));
+  paint(EMPTY);
+  const NOTE = "Your agent runs on a Sprite in our Fly.io account for 24 hours, with your own Claude. Your Claude sign-in is saved as a connector in our Fly account that only your Sprite can use, and it's deleted when you turn the agent off or after 24 hours.";
   const bar = Object.assign(document.createElement("script"), { src: "/bar.js" });
-  Object.assign(bar.dataset, { demo: "", tenant: "demo", accent: "rainbow" });
-  bar.onload = () => {
-    anymcp.demo([
-      { change: { filled: false } }, // each loop starts from the empty page
-      { user: "Here's my CV. Can you fill in my page from it?", file: "maya-okafor-cv.pdf" },
-      { tools: ["get_page", "save_page"], ms: 2500 },
-      { change: { tool: "save_page", filled: true } },
-      { assistant: "Done. Your page now has your role, a summary, your experience and your skills, all from your CV." },
-    ], { loop: true });
-  };
-  document.body.append(bar);
+  if (!live) {
+    tryEl.innerHTML = '<button type="button" class="go" id="go">Try <span class="wide">it </span>with your<span class="wide"> own</span> Claude</button><p>' + NOTE + '</p>';
+    document.getElementById("go").onclick = () => top.location.assign("/demo?frame=live"); // full screen, not inside the landing page's frame
+    addEventListener("anymcp:changed", (e) => paint(e.detail.rows ?? EMPTY));
+    Object.assign(bar.dataset, { demo: "", tenant: "demo", accent: "rainbow" });
+    bar.onload = () => {
+      anymcp.demo([
+        { change: {} }, // each loop starts from the empty canvas
+        { user: "Paint a little fox sitting under a full moon." },
+        { tools: ["get_canvas", "draw"], ms: 2500 },
+        { change: { tool: "draw", rows: ["99999999999999999999999999999999", "99999991999999999999999999999999", "99999999999999991999999555999919", "99199999999999999999955555559999", "99999999999999999999555555555999", "9999999999991999999955d555555999", "99999999999999999995555555d55599", "99999999999999999995555555555599", "99999999999999999995555d55555599", "9999999999999999999955555d555999", "99991999999999999999555555555999", "99999999099999099999955555559999", "99999999409990499999999555999999", "99999999444944499999999999999999", "99999999444444499999999999999999", "99999999404440499999999999999199", "99999999444444499999999999999999", "99999999941014999999999999999999", "99999999991119999999999999999999", "99999999944144999999999999999999", "99999999444144499999999999999999", "99999999444144449944999999999999", "99999999444144444944199999999999", "99999999444144444441199999999999", "76776677444444444441767777767767", "77777777747477444777777777777777", "77777777777777777777777777777777", "77777777777777777777777777777777", "77777777777777777777777777777777", "77777777777777777777777777777777", "77777777777777777777777777777777", "77777777777777777777777777777777"] } },
+        { assistant: "Done: a fox sitting in the grass, under a full moon on a starry night." },
+      ], { loop: true });
+    };
+  } else {
+    const KEY = "anymcp:playground:session";
+    const exp = (t) => { try { return JSON.parse(atob(t.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).exp * 1000; } catch { return 0; } };
+    let tok = localStorage.getItem(KEY);
+    const say = (html) => (tryEl.innerHTML = html);
+    const load = async () => {
+      const r = await fetch("/api/playground/canvas", { headers: { authorization: "Bearer " + tok } });
+      if (r.ok) { const d = await r.json(); Object.assign(PALETTE, d.palette); paint(d.rows); }
+    };
+    addEventListener("anymcp:changed", load);
+    // The painting as a crisp 512×512 PNG: the share sheet where there is one (phones), else a download.
+    const share = async () => {
+      const big = Object.assign(document.createElement("canvas"), { width: 512, height: 512 }), bg = big.getContext("2d");
+      bg.imageSmoothingEnabled = false;
+      bg.drawImage(cv, 0, 0, 512, 512);
+      const file = new File([await new Promise((ok) => big.toBlob(ok, "image/png"))], "pixel-canvas.png", { type: "image/png" });
+      if (navigator.canShare?.({ files: [file] })) return navigator.share({ files: [file], text: "Painted by my Claude on anymcp.chat" }).catch(() => {}); // cancelled: nothing to do
+      const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(file), download: file.name });
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    };
+    addEventListener("anymcp:status", (e) => {
+      if (e.detail.on || e.detail.setup) return say('<button type="button" class="go alt" id="share">Save / Share</button><p>Ask the bar below for a picture. <a href="/">Back to the home page</a></p>'), (document.getElementById("share").onclick = share);
+      say('<button type="button" class="go" id="on">Turn on my agent</button><p>' + NOTE + '</p>');
+      document.getElementById("on").onclick = () => anymcp.enable(tok);
+    });
+    (async () => {
+      if (!tok || exp(tok) < Date.now() + 60e3) {
+        const r = await fetch("/api/playground/session", { method: "POST" });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.error || "The playground isn't available right now.");
+        localStorage.setItem(KEY, (tok = j.token));
+      }
+      window.anymcp = { token: async () => tok };
+      Object.assign(bar.dataset, { tenant: "playground", accent: "rainbow" });
+      document.body.append(bar);
+      await load();
+    })().catch((e) => say('<p>' + e.message.replace(/[<&]/g, "") + ' <a href="/">Back to the home page</a></p>'));
+  }
+  if (!live) document.body.append(bar);
 }
 </script>
 </body>

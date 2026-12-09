@@ -77,13 +77,14 @@ for (const size of Object.keys(SIZES)) {
     await finish(t, `${size}-landing`);
   });
 
-  test(`${size}: the bar's scripted demo fills the page`, async () => {
+  test(`${size}: the bar's scripted demo paints the canvas`, async () => {
     const t = await open(size, "/demo?frame");
     const { page } = t;
-    await page.locator("#cv").waitFor({ state: "visible", timeout: 20e3 }); // the demo's save_page changed the page
     if (!(await page.locator(".ak-overlay[data-open=true]").count())) await page.locator(".ak-mini, .ak-pill").first().click();
-    await page.locator(".ak-overlay[data-open=true]").getByText("Here's my CV").waitFor();
-    await page.locator(".ak-overlay[data-open=true]").getByText("Done. Your page now has").waitFor({ timeout: 20e3 });
+    await page.locator(".ak-overlay[data-open=true]").getByText("Paint a little fox").waitFor();
+    await page.locator(".ak-overlay[data-open=true]").getByText("Done: a fox sitting").waitFor({ timeout: 20e3 });
+    // the demo's draw painted the canvas: the moon's yellow at (24, 7)
+    assert.deepEqual(await page.evaluate(() => [...document.getElementById("c").getContext("2d").getImageData(24, 7, 1, 1).data]), [255, 210, 63, 255]);
     await finish(t, `${size}-demo`);
   });
 
