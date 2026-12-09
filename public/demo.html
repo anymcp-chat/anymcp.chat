@@ -24,6 +24,8 @@ button.go{font:inherit;font-weight:600;padding:10px 16px;border-radius:999px;bor
 button.go:hover{background:#33333b}
 button.go.alt{background:#fff;color:#17171c}
 button.go.alt:hover{background:#f4f3ef}
+.back{display:inline-block;padding:10px 0;margin:-10px 0 10px;color:#55555e;font-size:14px;text-decoration:none}
+.back:hover{color:#17171c}
 button.go:focus-visible{outline:2px solid #3d93ff;outline-offset:3px}
 /* phones: the scripted demo's bar panel covers the frame's lower 40% (bar.js), so the canvas goes in the top 60% */
 @media (max-width:640px){.scripted .page{padding:16px;display:grid;grid-template-columns:1fr auto;align-items:center;gap:12px}.scripted .page h1{font-size:22px;margin:0;white-space:nowrap}.scripted .wide{display:none}.scripted .page>p,.scripted .try p{display:none}.scripted .try{grid-row:1;grid-column:2;margin:0}.scripted button.go{font-size:14px;padding:0 16px;white-space:nowrap}.scripted canvas{grid-column:1/-1;justify-self:center;width:auto;height:calc(60vh - 92px);max-width:100%}}
@@ -42,7 +44,7 @@ if (mode === null) {
 } else {
   const live = mode === "live";
   document.body.classList.toggle("scripted", !live);
-  document.body.innerHTML = '<main class="page"><h1><small>Sample app</small>Pixel canvas</h1><p>A tiny app whose MCP server has three tools: read the canvas, paint on it, clear it.</p><canvas id="c" width="64" height="64" role="img" aria-label="A pixel canvas"></canvas><div class="try" id="try"></div></main>';
+  document.body.innerHTML = '<main class="page">' + (live ? '<a class="back" href="/">\u2190 anymcp.chat</a>' : '') + '<h1><small>Sample app</small>Pixel canvas</h1><p>A tiny app whose MCP server has three tools: read the canvas, paint on it, clear it.</p><canvas id="c" width="64" height="64" role="img" aria-label="A pixel canvas"></canvas><div class="try" id="try"></div></main>';
   const PALETTE = { 0: "#1b1b1f", 1: "#ffffff", 2: "#8a8f98", 3: "#e23b3b", 4: "#ff8a3d", 5: "#ffd23f", 6: "#3ddc84", 7: "#1f7a4d", 8: "#3fa7ff", 9: "#1d3b8f", a: "#a77bff", b: "#ff6fb5", c: "#8b5a2b", d: "#f2c9a0", e: "#6ee7e7", f: "#5a2d82" };
   const cv = document.getElementById("c"), g = cv.getContext("2d"), tryEl = document.getElementById("try");
   function paint(rows) {
@@ -91,7 +93,7 @@ if (mode === null) {
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     };
     addEventListener("anymcp:status", (e) => {
-      if (e.detail.on || e.detail.setup) return say('<button type="button" class="go alt" id="share">Save / Share</button><p>Ask the bar below for a picture. <a href="/">Back to the home page</a></p>'), (document.getElementById("share").onclick = share);
+      if (e.detail.on || e.detail.setup) return say('<button type="button" class="go alt" id="share">Save / Share</button><p>Ask the bar below for a picture.</p>'), (document.getElementById("share").onclick = share);
       say('<button type="button" class="go" id="on">Turn on my agent</button><p>' + NOTE + '</p>');
       document.getElementById("on").onclick = () => anymcp.enable(tok);
     });
