@@ -30,7 +30,7 @@ button.go:focus-visible{outline:2px solid #3d93ff;outline-offset:3px}
 /* the live playground: one centred column beside (or above) the bar's panel, the canvas as big as fits the screen */
 body:not(.scripted) .page{max-width:600px;margin:0 auto}
 body:not(.scripted) canvas{width:min(100%,560px,calc(100vh - 300px));min-width:min(100%,280px)}
-.try:has(#share){display:flex;align-items:center;gap:16px;max-width:none}.try:has(#share) p{margin:0}
+.try:has(#share){display:flex;flex-wrap:wrap;align-items:center;gap:12px;max-width:none}.try:has(#share) p{margin:0}
 /* the scripted demo: Try beside the title, so it fits the landing page's frame (600px) */
 .scripted .page{display:grid;grid-template-columns:1fr auto;align-items:center;column-gap:12px}.scripted .page>p,.scripted canvas{grid-column:1/-1}.scripted .try{grid-row:1;grid-column:2;margin:0}.scripted .try p{display:none}
 /* phones: the scripted demo's bar panel covers the frame's lower 40% (bar.js), so the canvas goes in the top 60% */
@@ -87,19 +87,22 @@ if (mode === null) {
       if (r.ok) { const d = await r.json(); Object.assign(PALETTE, d.palette); paint(d.rows); }
     };
     addEventListener("anymcp:changed", load);
-    // The painting as a crisp 512×512 PNG: the share sheet where there is one (phones), else a download.
-    const share = async () => {
+    // The painting as a crisp 512×512 PNG: Download always, Share where the browser has a share sheet for files.
+    const png = async () => {
       const big = Object.assign(document.createElement("canvas"), { width: 512, height: 512 }), bg = big.getContext("2d");
       bg.imageSmoothingEnabled = false;
       bg.drawImage(cv, 0, 0, 512, 512);
-      const file = new File([await new Promise((ok) => big.toBlob(ok, "image/png"))], "pixel-canvas.png", { type: "image/png" });
-      if (navigator.canShare?.({ files: [file] })) return navigator.share({ files: [file], text: "Painted by my Claude on anymcp.chat" }).catch(() => {}); // cancelled: nothing to do
-      const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(file), download: file.name });
+      return new File([await new Promise((ok) => big.toBlob(ok, "image/png"))], "pixel-canvas.png", { type: "image/png" });
+    };
+    const canShare = !!navigator.canShare?.({ files: [new File([""], "x.png", { type: "image/png" })] });
+    const share = async () => navigator.share({ files: [await png()], text: "Painted by my Claude on anymcp.chat" }).catch(() => {}); // cancelled: nothing to do
+    const download = async () => {
+      const file = await png(), a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(file), download: file.name });
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     };
     addEventListener("anymcp:status", (e) => {
-      if (e.detail.on || e.detail.setup) return say('<button type="button" class="go alt" id="share">Save / Share</button><p>Ask your agent for a picture.</p>'), (document.getElementById("share").onclick = share);
+      if (e.detail.on || e.detail.setup) return say('<button type="button" class="go alt" id="share">Download</button>' + (canShare ? '<button type="button" class="go alt" id="send">Share</button>' : "") + '<p>Ask your agent for a picture.</p>'), (document.getElementById("share").onclick = download), canShare && (document.getElementById("send").onclick = share);
       say('<button type="button" class="go" id="on">Turn on my agent</button><p>' + NOTE + '</p>');
       document.getElementById("on").onclick = () => anymcp.enable(tok);
     });
