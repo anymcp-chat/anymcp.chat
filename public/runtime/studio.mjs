@@ -100,7 +100,7 @@ const P = STYLE_SCHEMA.properties, part = (keys, extra = {}) => ({ type: "object
 const STEPS = {
   crop_photo: { keys: ["photo", "crop", "contrast", "brightness", "dots"], description: "Step 1: frame the photo (which one, when there are several): the crop, the contrast and brightness, and the dot size." },
   remove_background: { keys: ["keep", "border"], description: "Step 2, when the background distracts: a polygon around the subject; no dots outside it, and optionally a sticker border around it. An empty list brings the background back." },
-  add_colours: { keys: ["paper", "ink", "patches"], description: "Step 3: the colours: the paper (the background), the ink, and the flat patches (all of them: this replaces the last set)." },
+  add_colours: { keys: ["paper", "ink", "patches"], description: "Step 3: the colours: the paper (the background), the ink, and the flat patches (all of them: this replaces the last set). Choose the paper for this photo (yellow, blue, green, orange, red, purple or pink, whichever clashes best with the subject); don't reach for pink by default." },
   make_collage: { keys: ["pieces"], description: "Instead of one print, when there are several photos or one deserves it: a collage of cut-outs (all of them: this replaces the last set). The paper, ink, patches (the background now), contrast and dots still apply. An empty list goes back to one print." },
   make_grid: { keys: ["panels"], description: "Optional: a 2×2 grid, each panel recoloured. An empty list goes back to one print." },
   add_motion: { keys: ["motion"], description: "Optional, last: make the print move (drawn by the page, not in your preview)." },
