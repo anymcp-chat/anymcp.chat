@@ -1317,7 +1317,7 @@
     return j;
   }
   const svc = async (path, data) =>
-    json(await call(SERVICE, `${path}?tenant=${encodeURIComponent(TENANT)}`, data ? { method: "POST", body: JSON.stringify(data) } : {}));
+    json(await call(SERVICE, `${path}?tenant=${encodeURIComponent(TENANT)}`, { ...(data && { method: "POST", body: JSON.stringify(data) }), signal: AbortSignal.timeout(90e3) })); // a request Safari stalled in the background fails instead of stopping the setup's poll
   // Keeps the Sprite awake through the turn even if this tab closes (not waited for).
   const awake = () => DEMO || call(SERVICE, `/api/agent?tenant=${encodeURIComponent(TENANT)}`, { method: "POST", body: JSON.stringify({ action: "awake" }), keepalive: true }).catch(() => {}); // keepalive: still sent as the tab closes
 
@@ -1946,6 +1946,7 @@
     } catch {}
   });
   on(document, "visibilitychange", () => !document.hidden && expanded && agent && !busy && loadConversation());
+  on(document, "visibilitychange", () => !document.hidden && flow && refresh()); // back in the tab: check the setup now
   if (script.dataset.demo) demo(script.dataset.demo, { loop: true }).catch((e) => console.warn("anymcp demo:", e.message));
   // Off screen (a frame scrolled away, a hidden tab), a demo waits.
   new IntersectionObserver(([e]) => (seen = e.isIntersecting)).observe(document.documentElement);
