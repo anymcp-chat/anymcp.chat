@@ -327,6 +327,8 @@ const autoUpdate = (env, t, agent, due) =>
   (t ? `${toolsJson(t, agent.url, due)} && ` : "") +
   `mkdir -p ~/anymcp/app/new && cd ~/anymcp/app && ${download(env).replaceAll("/app/", "/app/new/")} && ` +
   `{ ${RUNTIME.map((f) => `cmp -s new/${f} ${f}`).join(" && ")} || { curl -sf localhost:8080/health | grep -q '"busy":false' && mv new/* . && sprite-env services restart anymcp; }; }`;
+// The app's instructions, on their own: exec's command goes in its URL, too long beside autoUpdate's. The runtime reads them each turn, so a change reaches running agents (anymcp.env is only written at install).
+const instructionsCmd = (t) => `mkdir -p ~/anymcp && printf %s ${shq(b64(t.instructions ?? ""))} | base64 -d > ~/anymcp/instructions.new && mv ~/anymcp/instructions.new ~/anymcp/instructions.txt`;
 const health = `for _ in $(seq 30); do curl -sf localhost:8080/health >/dev/null && exit 0; sleep 2; done; echo "the agent did not come up" >&2; exit 1`;
 /** Starts the install in tmux on the Sprite and returns at once; it leaves ok/fail in ~/anymcp-install.status. */
 function install(env, flow, t) {
@@ -1124,7 +1126,11 @@ async function handle(req, env, cors, waitUntil) {
           await unlock(env, k);
         }
       // Each page load quietly brings the agent up to date.
-      waitUntil((async () => sprites(await creds(agent)).exec(agent.sprite, autoUpdate(env, t, agent, env.TICK_SECRET && { api: `${base(env)}/api/due?tenant=${encodeURIComponent(tenant)}`, key: await dueKey(env, k) }), { timeoutMs: 60e3 }))().catch((e) => console.error("auto-update:", e.message)));
+      waitUntil((async () => {
+        const s = sprites(await creds(agent));
+        await s.exec(agent.sprite, instructionsCmd(t), { timeoutMs: 30e3 }).catch((e) => console.error("instructions:", e.message));
+        await s.exec(agent.sprite, autoUpdate(env, t, agent, env.TICK_SECRET && { api: `${base(env)}/api/due?tenant=${encodeURIComponent(tenant)}`, key: await dueKey(env, k) }), { timeoutMs: 60e3 });
+      })().catch((e) => console.error("auto-update:", e.message)));
       if (agent.msgs && handles(t, agent)) waitUntil(drainInbox(env, agent).catch((e) => console.error("inbox:", e.message)));
       return send(200, { agent: { url: agent.url, ...(await status(agent)), ...(agent.source === "ak" && { ak: true }), push: !!agent.push, ...(t.pushAuto?.length && { pushAuto: !!(agent.push && agent.pushAuto) }), unread: agent.unread ?? 0,
         ...(t.agentMessages && { messages: { on: !!agent.msgs, agent: handles(t, agent), ...(t.messageGate && { gated: true }), ...(agent.msgs && { address: agent.msg?.addr }), peers: Object.values(agent.peers ?? {}).map((p) => ({ name: p.name, addr: p.addr, level: p.level ?? "request" })) } }),
