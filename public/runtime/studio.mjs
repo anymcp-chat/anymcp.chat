@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import zlib from "node:zlib";
-import { STYLE, grey, popart, render } from "./canvas.mjs";
+import { STYLE, grey, popart, render, frameStyles } from "./canvas.mjs";
 
 const DIR = path.join(process.env.ANYMCP_HOME || path.join(os.homedir(), "anymcp"), "studio"), MAX = 8;
 const read = (f) => { try { return JSON.parse(fs.readFileSync(path.join(DIR, f), "utf8")); } catch { return null; } };
@@ -201,6 +201,8 @@ const CRIT = [
   "Judge. Would it hold up across a room, and as a thumbnail in a feed? Is anything timid (a colour that doesn't clash, a crop that hedges, dots too fine to read as a screen) or fussy (outlines that trace too carefully, too many patches)? Anything you painted: does it share the photo's dot screen and palette, so it all reads as one print, or does it look like clip-art pasted on? Is the user's subject still the hero, with the painted things and stickers framing it, not competing? Is it an idea (a sunset that makes them a movie star, waves they surf on) or decoration? Would they save it and share it?",
   "Studio crit: what's working (keep it), what isn't, and one bold what-if you haven't tried: a painted setting or a cut-out sticker you painted, a stranger crop, a palette nobody would expect.",
 ];
+// When the print moves (from the judge round on): the motion, and the far end of the pieces' moves, since previews are stills.
+const MOTION = "Then the motion, which you can't see play: does it carry the idea (the surfer rides the wave, the sun rises over the sea) or is it decoration? One main move with the rest still or small reads; everything moving at once jitters. Does a moving piece stay in the frame, on its setting (not sliding off the wave, floating over the beach), off the faces and clear of the bottom-right corner, all the way? Does the speed suit the mood (a lazy sun slow, a POW fast)? Would a different motion, a smaller move, or none be stronger?";
 function artTool(name, a = {}) {
   if (name === "upload_photo") return upload(a.add === true);
   if (name === "paint_photo") return paint(a);
@@ -242,8 +244,9 @@ function artTool(name, a = {}) {
   if (name === "critique") {
     art.rounds = (art.rounds ?? 0) + 1;
     write("art.json", art);
-    const lens = CRIT[Math.min(art.rounds, CRIT.length) - 1], next = art.rounds < 3 ? `At least ${3 - art.rounds} more round${art.rounds === 2 ? "" : "s"} to go.` : "Stop when nothing would make it better.";
-    return { content: [{ type: "text", text: `Critique, round ${art.rounds}. ${desc}\n\n${lens} First compare it with the photos: would someone who knows them recognise them at a glance? Be as hard on it as a tutor at an art-school crit: name what fails, not what is fine. Tell the user your critique in a sentence or two, as one artist to another, then act on it with a change they can see: when something fundamental fails (the person unrecognisable, the crop cutting the face or showing the wrong part, patches drowning the features), go back and redo that step, the crop first, as many steps as it takes; undo a step that made it worse. A nudge that changes nothing visible doesn't count as a round. ${next} The photo${n > 1 ? "s" : ""}, then the work:` }, ...colour, ...shown(art.style)] };
+    const moving = art.rounds >= 3 && (art.style.motion || art.style.pieces?.some((p) => p.move)), far = art.style.pieces?.some((p) => p.move) && frameStyles(art.style)[6];
+    const lens = CRIT[Math.min(art.rounds, CRIT.length) - 1] + (moving ? ` ${MOTION} (Motion: ${art.style.motion ?? "only the pieces"}, speed ${art.style.speed ?? 1}.)` : ""), next = art.rounds < 3 ? `At least ${3 - art.rounds} more round${art.rounds === 2 ? "" : "s"} to go.` : "Stop when nothing would make it better.";
+    return { content: [{ type: "text", text: `Critique, round ${art.rounds}. ${desc}\n\n${lens} First compare it with the photos: would someone who knows them recognise them at a glance? Be as hard on it as a tutor at an art-school crit: name what fails, not what is fine. Tell the user your critique in a sentence or two, as one artist to another, then act on it with a change they can see: when something fundamental fails (the person unrecognisable, the crop cutting the face or showing the wrong part, patches drowning the features), go back and redo that step, the crop first, as many steps as it takes; undo a step that made it worse. A nudge that changes nothing visible doesn't count as a round. ${next} The photo${n > 1 ? "s" : ""}, then the work:` }, ...colour, ...shown(art.style), ...(moving && far ? [{ type: "text", text: "The collage at the far end of its pieces' moves (the loop eases between this and the first):" }, { type: "image", data: png(render(photos.map((p) => ({ lum: unb64(p.lum), w: p.w, h: p.h })), far, W), W), mimeType: "image/png" }] : [])] };
   }
   if (name === "share_link") return text("The page is making the link now; it shows under the print.");
   return text(`unknown tool ${name}`, true);
