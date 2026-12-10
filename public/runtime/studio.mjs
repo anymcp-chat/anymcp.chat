@@ -190,10 +190,10 @@ function badStyle(s, n = 1) {
   if (s.stickers?.some((t) => inCorner(t.at[0], t.at[1], t.size / 2, t.size / 2)) || (s.caption?.text && inCorner(...(s.caption.at ?? [0.26, 0.16]), 0.3, 0.2))) return "keep the bottom-right corner (x over 0.4 and y over 0.88) clear, sticker edges and the caption burst included: the anymcp.chat mark goes there when the user saves. Move it up or left.";
   return null;
 }
-// Critique rounds, a different lens each: the classic four steps (describe, analyse, interpret, judge), read as pop art, then a studio crit.
+// Critique rounds, a different lens each: the classic four steps (describe, analyse, interpret, judge), read as pop art, the second through the colour (paper, palette, opacity), then a studio crit.
 const CRIT = [
   "Describe and analyse. Say plainly what's there, then how it's built: where the eye lands first, figure against ground (does the head read as one bold shape on the paper?), the balance of solid black, dots and flat colour, the rhythm of the dot field. A pop print is read in a second, flat and graphic: what blurs that read?",
-  "Interpret. What does the print say about this person: their attitude, their moment? Pop art takes the everyday and makes it an icon, mass-produced and loud: does this feel like a poster, a magazine cover, a comic panel, or like a filtered photo? Do the colours carry a mood (glamour, irony, joy), and does the slightly-off registration feel deliberate?",
+  "Interpret, through the colour. What does the print say about this person: their attitude, their moment? Pop art takes the everyday and makes it an icon: does this feel like a poster, a magazine cover, a comic panel, or like a filtered photo? Then the colour, patch by patch: does the paper suit this subject, or is it a habit (pink again)? Do the colours carry a mood (glamour, irony, joy) and clash on purpose, or just sit there? Where patches overlap, would opacity below 1 mix them into a third colour, like layered inks, or would solid read bolder? Is a translucent patch muddying a face that a solid one would hold?",
   "Judge. Would it hold up across a room, and as a thumbnail in a feed? Is anything timid (a colour that doesn't clash, a crop that hedges, dots too fine to read as a screen) or fussy (outlines that trace too carefully, too many patches)? Would they save it and share it?",
   "Studio crit: what's working (keep it), what isn't, and one bold what-if you haven't tried.",
 ];
