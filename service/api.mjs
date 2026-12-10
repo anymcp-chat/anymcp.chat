@@ -998,22 +998,23 @@ async function piecePage(env, id) {
 <body><main><a class="back" href="/studio">← Pop Art Studio</a><picture>${p.gif ? `<source srcset="${esc(`${base(env)}/api/playground/piece/${id}.gif`)}" type="image/gif" media="(prefers-reduced-motion: no-preference)">` : ""}<img src="${img}" width="1080" height="1080" draggable="false" alt="A pop-art halftone print of a photo, with flat colour patches"></picture><div class="row"><a class="go" href="/studio">Make your own</a></div></main>
 <script type="module">import{mark}from"/runtime/canvas.mjs";const img=document.querySelector("main img");img.oncontextmenu=(e)=>e.preventDefault();
 const k=JSON.parse(localStorage.getItem("anymcp:pieces")||"[]").find((p)=>p.id==="${id}");if(k){const s=Object.assign(document.createElement("button"),{className:"go save",type:"button",textContent:"Save image"});document.querySelector("a.go").replaceWith(s);
-s.onclick=async()=>{const im=new Image();im.src="${img}";await im.decode();const c=Object.assign(document.createElement("canvas"),{width:1080,height:1080}),x=c.getContext("2d");x.drawImage(im,0,0,1080,1080),mark(x);const f=new File([await new Promise((ok)=>c.toBlob(ok,"image/png"))],"pop-art-anymcp.png",{type:"image/png"});
+${p.mgif ? `const mg=fetch("${esc(`${base(env)}/api/playground/piece/${id}-mark.gif`)}").then((r)=>r.ok?r.blob():null).catch(()=>null);s.textContent="Save GIF";` : ""}
+s.onclick=async()=>{${p.mgif ? `const g=await mg;if(g){const f=new File([g],"pop-art-anymcp.gif",{type:"image/gif"});if(matchMedia("(pointer: coarse)").matches&&navigator.canShare?.({files:[f]}))return navigator.share({files:[f]}).catch(()=>{});const a=Object.assign(document.createElement("a"),{href:URL.createObjectURL(f),download:f.name});return a.click()}` : ""}const im=new Image();im.src="${img}";await im.decode();const c=Object.assign(document.createElement("canvas"),{width:1080,height:1080}),x=c.getContext("2d");x.drawImage(im,0,0,1080,1080),mark(x);const f=new File([await new Promise((ok)=>c.toBlob(ok,"image/png"))],"pop-art-anymcp.png",{type:"image/png"});
 if(matchMedia("(pointer: coarse)").matches&&navigator.canShare?.({files:[f]}))return navigator.share({files:[f]}).catch(()=>{});const a=Object.assign(document.createElement("a"),{href:URL.createObjectURL(f),download:f.name});a.click()};
 const b=Object.assign(document.createElement("button"),{className:"go",type:"button",textContent:"Delete this print"});b.onclick=async()=>{if(!confirm("Delete this print? Its link stops working."))return;const r=await fetch("/api/playground/piece/${id}",{method:"DELETE",headers:{"x-delete-key":k.key}});if(r.ok){localStorage.setItem("anymcp:pieces",JSON.stringify(JSON.parse(localStorage.getItem("anymcp:pieces")||"[]").filter((p)=>p.id!=="${id}")));location.href="/studio"}else alert("Couldn't delete it. Try again.")};document.querySelector(".row").append(b)}</script>
 </body></html>`, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
 }
 // The bar's session at /api/playground/session, the page's shares at /share and /piece/<id>.
 async function playground(req, env, waitUntil) {
-  const path = new URL(req.url).pathname, piece = /^\/api\/playground\/piece\/([0-9a-f]{16})(\.jpg|\.gif)?$/.exec(path);
+  const path = new URL(req.url).pathname, piece = /^\/api\/playground\/piece\/([0-9a-f]{16})(\.jpg|\.gif|-mark\.gif)?$/.exec(path);
   if (piece && piece[2] && req.method === "GET") { // public: anyone with the link
-    const gif = piece[2] === ".gif", p = await get(env, "flows", `${gif ? "piece-gif" : "piece"}:${piece[1]}`);
+    const gif = piece[2] !== ".jpg", p = await get(env, "flows", `${{ ".gif": "piece-gif", "-mark.gif": "piece-mgif" }[piece[2]] ?? "piece"}:${piece[1]}`);
     return p ? new Response(unb64(gif ? p.gif : p.jpeg), { headers: { "content-type": gif ? "image/gif" : "image/jpeg", "cache-control": "public, max-age=300" } }) : send(404, { error: "not found" });
   }
   if (piece && req.method === "DELETE") { // the delete key, from the sharer's browser
     const p = await get(env, "flows", `piece:${piece[1]}`), k = req.headers.get("x-delete-key") ?? "";
     if (!p || k.length !== 32 || k !== p.key) return send(404, { error: "not found" });
-    await put(env, "flows", `piece:${piece[1]}`, null), await put(env, "flows", `piece-gif:${piece[1]}`, null);
+    await put(env, "flows", `piece:${piece[1]}`, null), await put(env, "flows", `piece-gif:${piece[1]}`, null), await put(env, "flows", `piece-mgif:${piece[1]}`, null);
     return send(200, { ok: true });
   }
   if (!env.SPRITES2_TOKEN || !env.SIGN_KEY) return send(503, { error: "The studio isn't set up here." });
@@ -1033,12 +1034,13 @@ async function playground(req, env, waitUntil) {
   if (path === "/api/playground/queue" && req.method === "POST") return send(200, await slotQueue(env, pgTenant(), PG, `${PG}:${c.sub}`, true)); // the waiting page, every few seconds
   if (path === "/api/playground/share" && req.method === "POST") {
     if (await limited(env, `share:${req.headers.get("cf-connecting-ip") ?? "unknown"}`)) return send(429, { error: "Too many shares from this network in the last hour. Try again later." });
-    const b = await bigBody(req, 2.7e6); // a row holds about 2 MB: the JPEG up to 1.4e6, a moving print's GIF (its own row) up to 1.2e6
+    const b = await bigBody(req, 4e6); // a row holds about 2 MB: the JPEG up to 1.4e6, a moving print's GIF and its copy with our mark (a row each) up to 1.2e6
     if (typeof b.jpeg !== "string" || b.jpeg.length > 1.4e6 || !B64.test(b.jpeg) || !b.jpeg.startsWith("/9j/")) return send(400, { error: "A JPEG, please." });
-    const gif = typeof b.gif === "string" && b.gif.length <= 1.2e6 && B64.test(b.gif) && b.gif.startsWith("R0lGOD") ? b.gif : null;
-    const id = hex(8), k = hex(16);
+    const isGif = (x) => typeof x === "string" && x.length <= 1.2e6 && B64.test(x) && x.startsWith("R0lGOD") ? x : null;
+    const gif = isGif(b.gif), marked = gif && isGif(b.marked), id = hex(8), k = hex(16);
     if (gif) await put(env, "flows", `piece-gif:${id}`, { gif });
-    await put(env, "flows", `piece:${id}`, { jpeg: b.jpeg, key: k, sub: c.sub, at: now(), gif: !!gif });
+    if (marked) await put(env, "flows", `piece-mgif:${id}`, { gif: marked }); // the sharer's Save on /p/<id>
+    await put(env, "flows", `piece:${id}`, { jpeg: b.jpeg, key: k, sub: c.sub, at: now(), gif: !!gif, ...(marked && { mgif: true }) });
     return send(200, { id, key: k, url: `${base(env)}/p/${id}` });
   }
   return send(404, { error: "not found" });

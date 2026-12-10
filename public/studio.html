@@ -228,14 +228,16 @@ $("share").onclick = async () => {
   try {
     const jpeg = b64(new Uint8Array(await (await blob("image/jpeg", 0.88)).arrayBuffer()));
     // A moving print also goes as a looping GIF (720 px, no mark, as the page shows it); the JPEG stays for link previews and Save.
-    let moving = null;
+    // And a copy with our mark, for the sharer's Save on that page.
+    let moving = null, marked = null;
     if (frames.length > 1 && (making || anim)) {
       const c = Object.assign(document.createElement("canvas"), { width: 720, height: 720 }), x = c.getContext("2d", { willReadFrequently: true });
-      const shots = frames.map((f) => (paint(f), x.drawImage(cv, 0, 0, 720, 720), x.getImageData(0, 0, 720, 720).data));
-      const bytes = await gif(shots, 720, MS[art.style.motion], () => false);
+      const loop = async (m) => gif(frames.map((f) => (paint(f), m && mark(g), x.drawImage(cv, 0, 0, 720, 720), x.getImageData(0, 0, 720, 720).data)), 720, MS[art.style.motion], () => false);
+      const bytes = await loop(false), withMark = await loop(true);
       if (bytes.length < 9e5) moving = b64(bytes); // a busier one stays a still: a row holds about 2 MB
+      if (moving && withMark.length < 9e5) marked = b64(withMark);
     }
-    const r = await api("share", { method: "POST", body: JSON.stringify({ jpeg, gif: moving }) }), d = await r.json().catch(() => ({}));
+    const r = await api("share", { method: "POST", body: JSON.stringify({ jpeg, gif: moving, marked }) }), d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d.error || "Couldn't make a link.");
     localStorage.setItem(PIECES, JSON.stringify([{ id: d.id, key: d.key, at: Date.now() }, ...mine()]));
     list();
