@@ -1391,7 +1391,7 @@
   }
   // again: "fly" or "claude" to sign in there again (maybe another account) instead of reusing the saved one;
   // "ak" for the app's setup provider, the default when the app declares one ("" = our own Fly and Claude).
-  async function enable(t, again = !hosted && setupName ? "ak" : "") {
+  async function enable(t, again = !hosted && setupName ? "ak" : "", retry = false) {
     clearTimeout(offerT);
     (offerT = 0), (offerErr = "");
     mcpToken = t;
@@ -1418,12 +1418,12 @@
       pollT = setTimeout(refresh, 3000);
     } catch (e) {
       // busy: an earlier step still holds the lock (a reload can leave it for up to 2 min), so keep retrying.
-      if (/^busy/.test(e.message)) (flow = { step: "wait", detail: "Finishing the previous step" }), (pollT = setTimeout(() => enable(t, again), 5000));
+      if (/^busy/.test(e.message)) (flow = { step: "wait", detail: "Finishing the previous step" }), (pollT = setTimeout(() => enable(t, again, true), 5000));
       // The app's agents are all in use: each try keeps the user's place in its queue, until one is free or they cancel.
-      else if (e.queue) (flow = { step: "wait", queue: true, detail: e.message.replace(/\.$/, "") }), (pollT = setTimeout(() => flow?.queue && enable(t, again), 5000));
+      else if (e.queue) (flow = { step: "wait", queue: true, detail: e.message.replace(/\.$/, "") }), (pollT = setTimeout(() => flow?.queue && enable(t, again, true), 5000));
       else (flow = { step: "error", error: e.message }), provWin?.close(), (provWin = null);
     }
-    expand();
+    retry ? render() : expand(); // a retry every 5 s doesn't reopen a panel the user closed
   }
 
   // Yes or no to the provider's setup (or leave its flow, keeping the agent's current setup).
