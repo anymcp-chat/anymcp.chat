@@ -47,7 +47,7 @@ export function popart(lum, lw, lh, style, size) {
     }
   };
   const idx = new Uint8Array(ps * ps), patches = (s.patches ?? []).slice(0, 64); // 16 in a style; a painted photo's shapes, up to 64
-  const shapes = patches.map((p) => (p.ellipse ? Array.from({ length: 48 }, (_, t) => [p.ellipse[0] + p.ellipse[2] * Math.cos((t * Math.PI) / 24), p.ellipse[1] + p.ellipse[3] * Math.sin((t * Math.PI) / 24)]) : p.poly ?? []));
+  const shapes = patches.map((p) => (p.visible === false ? [] : p.ellipse ? Array.from({ length: 48 }, (_, t) => [p.ellipse[0] + p.ellipse[2] * Math.cos((t * Math.PI) / 24), p.ellipse[1] + p.ellipse[3] * Math.sin((t * Math.PI) / 24)]) : p.poly ?? []));
   shapes.forEach((pts, k) => pts.length >= 3 && fill(pts, (i) => (idx[i] = k + 1))); // the top patch per pixel (0 = paper), for clean
   const keep = s.keep?.length >= 3 ? new Uint8Array(ps * ps) : null;
   if (keep) fill(s.keep, (i) => (keep[i] = 1));
@@ -94,6 +94,7 @@ export function render(photos, style, size) {
   if (!s.pieces?.length) { const p = ph(s.photo ?? 0); return popart(p.lum, p.w, p.h, s, size); }
   const out = popart(photos[0].lum, photos[0].w, photos[0].h, { ...s, panels: undefined, keep: undefined, plain: true }, size);
   for (const pc of s.pieces) {
+    if (pc.visible === false) continue;
     const P = Math.max(16, Math.round(Math.min(1.5, pc.size ?? 0.5) * size)), p = ph(pc.photo ?? 0);
     const px = popart(p.lum, p.w, p.h, { ink: s.ink, paper: s.paper, contrast: s.contrast, brightness: s.brightness, ...pc, panels: undefined, dots: (s.dots ?? STYLE.dots) * Math.min(1.5, pc.size ?? 0.5), patches: pc.patches ?? [], cut: true }, P);
     const cx = (pc.at?.[0] ?? 0.5) * size, cy = (pc.at?.[1] ?? 0.5) * size, a = ((pc.angle ?? 0) * Math.PI) / 180, co = Math.cos(a), si = Math.sin(a), R = P * 0.71;
@@ -111,19 +112,58 @@ export function render(photos, style, size) {
 // patches drift in a small circle off the dots; pulse: the dots breathe. And a collage's pieces with move: each eases to its
 // move.to, angle and size and back over the loop (12 frames), starting phase (0-1) of the way in, and with show (0.1-0.9) only there that part of the loop, round the far end. speed: 0.25-3 times as fast.
 export const MS = { flicker: 400, wobble: 90, pulse: 110 };
-export const frameMs = (s) => Math.round((s.pieces?.some((p) => p.move) ? 100 : MS[s.motion] ?? 100) / (s.speed ?? 1));
+// And animation, a keyframe timeline: {duration (s), fps, tracks: [{target ("pieces[1]", "patches[0]", "stickers[2]", "caption",
+// or none for the print's own paper, ink, dots, contrast, brightness), prop, keys: [{t (0-1 of the loop), value, ease}]}]}.
+// Before its first key a track holds that value, after its last the last one; ease is the curve into a key. Numbers, points,
+// shapes (the same number of points) and #rrggbb colours tween; anything else (visible) switches on arriving at the key.
+// A patch's offset [dx, dy] shifts its shape. Frames: duration × fps, up to 24.
+const bez = (x1, y1, x2, y2) => (x) => { // CSS cubic-bezier: solve for the curve's t at x, then its y
+  const B = (a, b, t) => 3 * a * t * (1 - t) ** 2 + 3 * b * t * t * (1 - t) + t ** 3;
+  let lo = 0, hi = 1;
+  for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; B(x1, x2, m) < x ? (lo = m) : (hi = m); }
+  return B(y1, y2, (lo + hi) / 2);
+};
+const bounce = (x) => { const n = 7.5625, d = 2.75; return x < 1 / d ? n * x * x : x < 2 / d ? n * (x -= 1.5 / d) * x + 0.75 : x < 2.5 / d ? n * (x -= 2.25 / d) * x + 0.9375 : n * (x -= 2.625 / d) * x + 0.984375; };
+export const EASES = { linear: (x) => x, ease: bez(0.25, 0.1, 0.25, 1), "ease-in": bez(0.42, 0, 1, 1), "ease-out": bez(0, 0, 0.58, 1), "ease-in-out": bez(0.42, 0, 0.58, 1),
+  back: (x) => 1 + 2.70158 * (x - 1) ** 3 + 1.70158 * (x - 1) ** 2, bounce, elastic: (x) => (x <= 0 || x >= 1 ? x : 2 ** (-10 * x) * Math.sin(((x * 10 - 0.75) * 2 * Math.PI) / 3) + 1) };
+export const easeOf = (e = "linear") => {
+  const st = /^steps\((\d+)\)$/.exec(e), cb = /^cubic-bezier\(([^)]*)\)$/.exec(e), n = cb?.[1].split(",").map(Number);
+  return EASES[e] ?? (st && +st[1] >= 1 ? (x) => Math.floor(x * +st[1]) / +st[1] : n?.length === 4 && n.every(Number.isFinite) && [n[0], n[2]].every((v) => v >= 0 && v <= 1) ? bez(...n) : null);
+};
+const tween = (a, b, e) => typeof a === "number" && typeof b === "number" ? a + (b - a) * e
+  : Array.isArray(a) && Array.isArray(b) && a.length === b.length ? a.map((v, i) => tween(v, b[i], e))
+  : /^#[0-9a-f]{6}$/i.test(a) && /^#[0-9a-f]{6}$/i.test(b) ? "#" + [1, 3, 5].map((i) => Math.round(tween(parseInt(a.slice(i, i + 2), 16), parseInt(b.slice(i, i + 2), 16), e)).toString(16).padStart(2, "0")).join("")
+  : e < 1 ? a : b;
+const sample = (keys, u) => {
+  const i = keys.findIndex((k) => k.t >= u);
+  if (i < 0) return keys.at(-1).value;
+  if (i === 0) return keys[0].value;
+  const a = keys[i - 1], b = keys[i];
+  return tween(a.value, b.value, easeOf(b.ease)((u - a.t) / (b.t - a.t || 1)));
+};
+const nFrames = (s) => (s.animation ? Math.min(24, Math.max(2, Math.round((s.animation.duration ?? 2) * (s.animation.fps ?? 10)))) : s.pieces?.some((p) => p.move) ? 12 : 0);
+export const frameMs = (s) => Math.round((s.animation ? 1000 / (s.animation.fps ?? 10) : s.pieces?.some((p) => p.move) ? 100 : MS[s.motion] ?? 100) / (s.speed ?? 1));
 export function frameStyles(s) {
-  const fr = baseFrames(s);
-  if (!s.pieces?.some((p) => p.move)) return fr;
+  const fr = baseFrames(s), n = nFrames(s);
+  if (!n) return fr;
   const mix = (a, b, e) => a + (b - a) * e;
-  return [...Array(12).keys()].map((k) => {
-    const f = fr[Math.floor((k * fr.length) / 12)];
-    return { ...f, pieces: f.pieces.map((p) => {
+  return [...Array(n).keys()].map((k) => {
+    const f = { ...fr[Math.floor((k * fr.length) / n)], animation: undefined };
+    if (f.pieces) f.pieces = f.pieces.map((p) => {
       if (!p.move) return p;
-      const m = p.move, u = (k / 12 + (m.phase ?? 0)) % 1, e = (1 - Math.cos(2 * Math.PI * u)) / 2, at = p.at ?? [0.5, 0.5];
-      if (m.show && Math.abs(u - 0.5) >= m.show / 2) return null;
-      return { ...p, at: m.to ? [mix(at[0], m.to[0], e), mix(at[1], m.to[1], e)] : at, angle: mix(p.angle ?? 0, m.angle ?? p.angle ?? 0, e), size: mix(p.size ?? 0.5, m.size ?? p.size ?? 0.5, e) };
-    }).filter(Boolean) };
+      const m = p.move, u = (k / n + (m.phase ?? 0)) % 1, e = (1 - Math.cos(2 * Math.PI * u)) / 2, at = p.at ?? [0.5, 0.5];
+      return { ...p, at: m.to ? [mix(at[0], m.to[0], e), mix(at[1], m.to[1], e)] : at, angle: mix(p.angle ?? 0, m.angle ?? p.angle ?? 0, e), size: mix(p.size ?? 0.5, m.size ?? p.size ?? 0.5, e), ...(m.show && Math.abs(u - 0.5) >= m.show / 2 && { visible: false }) };
+    });
+    for (const tr of s.animation?.tracks ?? []) {
+      let v = sample(tr.keys, k / n), [, list, i] = /^(\w+)\[(\d+)\]$/.exec(tr.target ?? "") ?? [];
+      if (tr.prop === "angle" && typeof v === "number") v = ((((v + 180) % 360) + 360) % 360) - 180; // a full turn or more, as -180 to 180
+      if (!list) { tr.target === "caption" ? (f.caption = { ...f.caption, [tr.prop]: v }) : (f[tr.prop] = v); continue; }
+      const o = ((f[list] = [...f[list]])[i] = { ...f[list][i] });
+      if (tr.prop !== "offset") o[tr.prop] = v;
+      else if (o.ellipse) o.ellipse = [o.ellipse[0] + v[0], o.ellipse[1] + v[1], o.ellipse[2], o.ellipse[3]];
+      else o.poly = o.poly.map(([x, y]) => [x + v[0], y + v[1]]);
+    }
+    return f;
   });
 }
 function baseFrames(s) {

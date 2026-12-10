@@ -626,6 +626,7 @@ function runTurn(text, images, send, push, yes) {
         resolve({ result: ev.type === "result" ? ev : null, err: l.err, tools, sent, did, stopped, submit });
       }
     };
+    if (STUDIO) try { fs.mkdirSync(path.join(HOME, "studio"), { recursive: true, mode: 0o700 }), fs.writeFileSync(path.join(HOME, "studio", "turn"), String(Date.now())); } catch {} // the studio's critique rounds start over each turn
     l.c.stdin.write(JSON.stringify({ type: "user", message: { role: "user", content: content(text, images) } }) + "\n");
   });
 }

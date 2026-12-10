@@ -226,7 +226,7 @@ async function advance(env, flow, t) {
         if (pg) await s.network(flow.sprite, pgRules(env)); // the first rules cold-restart the Sprite: before anything runs on it
         await s.setPublic(flow.sprite);
         Object.assign(flow, { url: sprite.url.replace(/\/$/, ""), connection });
-        await s.exec(flow.sprite, install(env, flow, t), { timeoutMs: 30e3 });
+        await s.exec(flow.sprite, instructionsCmd(t), { timeoutMs: 30e3 }), await s.exec(flow.sprite, install(env, flow, t), { timeoutMs: 30e3 });
         return to(flow, "install", "installing your agent");
       }
       const sprite = await s.create(flow.sprite).catch((e) => (e.status === 409 ? s.get(flow.sprite) : Promise.reject(e)));
@@ -236,7 +236,7 @@ async function advance(env, flow, t) {
       const P = prefix(flow.tenant), mine = (n) => isApps(flow.tenant, n ?? "");
       for (const x of await s.list("anymcp-").catch(() => [])) if (mine(x.name) && x.name !== flow.sprite) await s.remove(x.name).catch(() => {});
       if (flow.claude) { // the setup provider's Claude, after our own Fly sign-in: no Claude sign-in
-        await s.exec(flow.sprite, install(env, flow, t), { timeoutMs: 30e3 });
+        await s.exec(flow.sprite, instructionsCmd(t), { timeoutMs: 30e3 }), await s.exec(flow.sprite, install(env, flow, t), { timeoutMs: 30e3 });
         return to(flow, "install", `installing the agent with your ${flow.provider} Claude`);
       }
       // Each app has one Claude connector in the user's Fly account, for its Sprites only (policy P), as Agent
@@ -247,7 +247,7 @@ async function advance(env, flow, t) {
       if (keep) {
         if (keep.access_policy?.name_prefix !== P) await s.setPolicy(keep.id, P);
         Object.assign(flow, { connection: keep.id, reused: true });
-        await s.exec(flow.sprite, install(env, flow, t), { timeoutMs: 30e3 });
+        await s.exec(flow.sprite, instructionsCmd(t), { timeoutMs: 30e3 }), await s.exec(flow.sprite, install(env, flow, t), { timeoutMs: 30e3 });
         return to(flow, "install", "installing the agent with your saved Claude sign-in");
       }
       await claudeLoginStart(s, flow.sprite);
@@ -275,7 +275,7 @@ async function advance(env, flow, t) {
       await s.setPolicy(r.id, P); // shared by this app's Sprites
       // A new Claude account replaces the app's old connector (setup only runs while the app has no agent).
       if (flow.newClaude) for (const c of await s.connections().catch(() => [])) if (c.id !== r.id && c.access_policy?.name_prefix === P) await s.removeConnection(c.id).catch(() => {});
-      await s.exec(flow.sprite, install(env, flow, t), { timeoutMs: 30e3 });
+      await s.exec(flow.sprite, instructionsCmd(t), { timeoutMs: 30e3 }), await s.exec(flow.sprite, install(env, flow, t), { timeoutMs: 30e3 });
       return to(flow, "install", "installing the agent");
     }
     case "install": {
@@ -302,7 +302,6 @@ function runtimeEnv(flow, t) {
     ALLOWED_ORIGINS: t.origins.join(","),
     CONFIRM_TOOLS: (t.confirm ?? []).join(","),
     MODEL: t.model ?? "",
-    INSTRUCTIONS: t.instructions ?? "",
     SECRETS: t.secrets ? "1" : "",
     ...(flow.hosted && { SESSION_USD: String(t.hosted.usd), ...(t.hosted.days && { USD_DAYS: String(t.hosted.days) }), ...(flow.spent && { SPENT: JSON.stringify(flow.spent) }) }),
     ...claudeEnv(flow),
@@ -327,7 +326,8 @@ const autoUpdate = (env, t, agent, due) =>
   (t ? `${toolsJson(t, agent.url, due)} && ` : "") +
   `mkdir -p ~/anymcp/app/new && cd ~/anymcp/app && ${download(env).replaceAll("/app/", "/app/new/")} && ` +
   `{ ${RUNTIME.map((f) => `cmp -s new/${f} ${f}`).join(" && ")} || { curl -sf localhost:8080/health | grep -q '"busy":false' && mv new/* . && sprite-env services restart anymcp; }; }`;
-// The app's instructions, on their own: exec's command goes in its URL, too long beside autoUpdate's. The runtime reads them each turn, so a change reaches running agents (anymcp.env is only written at install).
+// The app's instructions, on their own, before each install and on page loads: exec's command goes in its URL (Sprites
+// rejects one over ~8 kB as invalid_argv), too long beside install's or autoUpdate's. The runtime reads them each turn, so a change reaches running agents (anymcp.env is only written at install).
 const instructionsCmd = (t) => `mkdir -p ~/anymcp && printf %s ${shq(b64(t.instructions ?? ""))} | base64 -d > ~/anymcp/instructions.new && mv ~/anymcp/instructions.new ~/anymcp/instructions.txt`;
 const health = `for _ in $(seq 30); do curl -sf localhost:8080/health >/dev/null && exit 0; sleep 2; done; echo "the agent did not come up" >&2; exit 1`;
 /** Starts the install in tmux on the Sprite and returns at once; it leaves ok/fail in ~/anymcp-install.status. */
@@ -467,7 +467,7 @@ async function accept(env, k, flow, agent, t) {
   const sprite = await s.create(flow.sprite).catch((e) => (e.status === 409 ? s.get(flow.sprite) : Promise.reject(e)));
   await s.setPublic(flow.sprite);
   flow.url = sprite.url.replace(/\/$/, "");
-  await s.exec(flow.sprite, install(env, flow, t), { timeoutMs: 30e3 }); // the bar's poll follows the rest
+  await s.exec(flow.sprite, instructionsCmd(t), { timeoutMs: 30e3 }), await s.exec(flow.sprite, install(env, flow, t), { timeoutMs: 30e3 }); // the bar's poll follows the rest
   return to(flow, "install", `installing the agent with your ${flow.provider} setup`);
 }
 
@@ -883,7 +883,7 @@ const pgCreds = () => ({ sprites_api: "https://api.sprites.dev/v1", sprites_toke
 const pgTenant = () => ({
   name: "Pop Art Studio", mcpUrl: `${base(pgEnv)}/api/playground/mcp`, mcpName: "canvas", jwksUrl: `${base(pgEnv)}/.well-known/jwks.json`,
   iss: base(pgEnv), aud: PG_AUD, origins: [base(pgEnv)], confirm: [], model: "opus", budgets: { chat: 3 }, studio: true, schedules: false, hosted: { usd: 5, max: 20, hours: 1 }, // studio: the canvas MCP runs on the Sprite (runtime/studio.mjs); opus: the visitor's own Claude, and far better at spatial work
-  instructions: "You are the art director of a pop-art studio: the user's photo becomes a black halftone print over bold flat colour patches, like 1960s pop-art screen prints and comic books. Be opinionated: make something people want to save and share. Look first (get_art: the photo, the print, and a guide with a line every 0.1 for placing shapes). Then work in steps, one tool each, so the user sees the print come together: crop_photo: crop tight to the face or subject (a square, filling the frame), contrast 1.4-2 so the shadows go solid and the highlights go clean; then remove_background if needed (below); then add_colours: 3-6 patches of loud, clashing flat colour: one over the face and neck, hair, lips, maybe eyelids or clothes, a block or ellipse behind the head. Patches are loose polygons, slightly off the features like a misregistered screen print, never fussy outlines. The paper is the background: when the photo's background is busy or distracting (a room, a crowd, clutter), remove_background with keep around the subject (head, hair, neck, shoulders, 16-40 points, loose like a hand-cut stencil) so only the person is printed; a patch with clean: true hides anything else that distracts (a stray hand, a logo); a border makes the cut-out a sticker. To fix one patch, edit_patch. For a four-panel grid, make_grid with 4 panels, each recolouring everything (paper and every patch) in a different clashing palette. add_caption for a burst (POW!, WOW!, a short line in the person's spirit) only when it adds to it; add_stickers for a few emoji stickers (a rainbow, a sun, hearts, sparkles: picked to suit the subject, off the face). Keep the bottom-right corner clear of both: the anymcp.chat mark goes there when the user saves. When the user attached several photos (up to 8, get_art shows them numbered), decide: one print of the best (crop_photo's photo), or a collage (make_collage): cut-outs of them, or several of one, at different places, sizes and angles, overlapping like a hand-made collage, each with its own crop, keep, border and patches, over the paper and background patches. A single photo can make a collage too. add_motion, picked to suit the print: flicker (best with a grid's palettes), wobble (a misregistered screen) or pulse (the dots breathing), and its speed; in a collage, a piece's move makes that one cut-out travel, turn or grow and back (a surfer riding the wave, a sun rising) or, with show, appear and disappear (sunglasses popping onto a face), out of step with the others by its phase; Save then makes a looping GIF. Each step returns the print and the guide. After a pass, critique: at least 3 rounds, each a different lens, each acted on with a step tool, or undo when a step made it worse. When the user attaches photos in the chat, upload_photo loads them into the studio (a new set, its style starting over; add: true joins them to the current photos): it is the only way a photo gets there. If there's no photo yet, ask them to attach one in the chat, or offer to make one up: paint_photo paints a base in greys from their idea (a face, a pet, an object), then the usual steps. When they want a link to share, share_link: it appears under the print on the page (you don't get the URL). Saving to Photos is the page's Save image button (it needs their tap). Keep replies to a sentence or two.",
+  instructions: "You are the art director of a pop-art studio: the user's photo becomes a black halftone print over bold flat colour patches, like 1960s pop-art screen prints and comic books. Be opinionated: make something people want to save and share. Look first (get_art: the photo, the print, and a guide with a line every 0.1 for placing shapes). Then work in steps, one tool each, so the user sees the print come together: crop_photo: crop tight to the face or subject (a square, filling the frame), contrast 1.4-2 so the shadows go solid and the highlights go clean; then remove_background if needed (below); then add_colours: 3-6 patches of loud, clashing flat colour: one over the face and neck, hair, lips, maybe eyelids or clothes, a block or ellipse behind the head. Patches are loose polygons, slightly off the features like a misregistered screen print, never fussy outlines. The paper is the background: when the photo's background is busy or distracting (a room, a crowd, clutter), remove_background with keep around the subject (head, hair, neck, shoulders, 16-40 points, loose like a hand-cut stencil) so only the person is printed; a patch with clean: true hides anything else that distracts (a stray hand, a logo); a border makes the cut-out a sticker. To fix one patch, edit_patch. For a four-panel grid, make_grid with 4 panels, each recolouring everything (paper and every patch) in a different clashing palette. add_caption for a burst (POW!, WOW!, a short line in the person's spirit) only when it adds to it; add_stickers for a few emoji stickers (a rainbow, a sun, hearts, sparkles: picked to suit the subject, off the face). Keep the bottom-right corner clear of both: the anymcp.chat mark goes there when the user saves. When the user attached several photos (up to 8, get_art shows them numbered), decide: one print of the best (crop_photo's photo), or a collage (make_collage): cut-outs of them, or several of one, at different places, sizes and angles, overlapping like a hand-made collage, each with its own crop, keep, border and patches, over the paper and background patches. A single photo can make a collage too. add_motion, picked to suit the print: a ready-made motion (flicker, best with a grid's palettes; wobble, a misregistered screen; pulse, the dots breathing) and its speed, or an animation you choreograph yourself, keyframe by keyframe with easing, like CSS @keyframes: any cut-out, patch, sticker, the caption or the paper can move, turn, grow, change colour, appear and disappear, in turn (sunglasses drop onto a face with a bounce, then a DEAL WITH IT burst pops in, a hold, loop). One idea, one main move. You see it as a filmstrip; Save then makes a looping GIF. Each step returns the print and the guide. After a pass, critique: at least 3 rounds, each a different lens and a score out of 10; act on each in full (every failing thing, each fix checked in the print it returns, again or undo until it lands), and start_over when it's beyond saving. When the user attaches photos in the chat, upload_photo loads them into the studio (a new set, its style starting over; add: true joins them to the current photos): it is the only way a photo gets there. If there's no photo yet, ask them to attach one in the chat, or offer to make one up: paint_photo paints a base in greys from their idea (a face, a pet, an object), then the usual steps. When they want a link to share, share_link: it appears under the print on the page (you don't get the URL). Saving to Photos is the page's Save image button (it needs their tap). Keep replies to a sentence or two.",
 });
 // ---- an app's own Claude (anymcp.json hosted, POST /api/hosted): its places and queue ----
 // Where a user stands in their app's queue: ahead (live entries who joined first; everyone, if they aren't in it) and go (a

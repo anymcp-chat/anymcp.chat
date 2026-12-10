@@ -80,7 +80,7 @@ async function draw() {
   clearInterval(timer), (anim = null), (making = false), (frames = []);
   $("save").textContent = styles.length > 1 ? "Save GIF" : "Save image";
   for (const st of styles) {
-    frames.push(new ImageData(render(art.photos, st, S), S));
+    frames.push(Object.assign(new ImageData(render(art.photos, st, S), S), { st })); // its style, for the stickers and caption on it
     if (frames.length === 1) paint(frames[0]), reveal();
     await new Promise((r) => setTimeout(r));
     if (my !== gen) return;
@@ -143,14 +143,15 @@ const reveal = () => {
 };
 // A frame, then the agent's stickers and caption burst. Our mark goes on only what Save makes (mark()), not the page or a share link.
 function paint(frame) {
+  const st = frame.st ?? art.style;
   g.putImageData(frame, 0, 0);
-  for (const t of art.style.stickers ?? []) sticker(t);
-  const cap = art.style.caption, ink = art.style.ink ?? STYLE.ink;
-  if (cap?.text) {
+  for (const t of st.stickers ?? []) if (t.visible !== false) sticker(t);
+  const cap = st.caption, ink = st.ink ?? STYLE.ink;
+  if (cap?.text && cap.visible !== false) {
     const [x, y] = (cap.at ?? [0.26, 0.16]).map((v) => v * S), t = cap.text.toUpperCase();
     g.font = "900 96px Impact, 'Arial Black', 'Helvetica Neue', sans-serif";
     const w = Math.min(S * 0.8, g.measureText(t).width), sx = w > S * 0.5 ? (S * 0.5) / w : 1, R = (w * sx) / 2 + 70;
-    g.save(), g.translate(x, y), g.rotate(-0.12);
+    g.save(), g.translate(x, y), g.rotate(-0.12 + ((cap.angle ?? 0) * Math.PI) / 180), g.scale(cap.scale ?? 1, cap.scale ?? 1);
     g.beginPath();
     for (let i = 0; i < 28; i++) { const r = i % 2 ? R * 0.72 : R, a = (i * Math.PI) / 14; g.lineTo(Math.cos(a) * r, Math.sin(a) * r * 0.62); }
     g.closePath(), (g.fillStyle = cap.bg ?? "#ffd23f"), g.fill(), (g.lineWidth = 8), (g.strokeStyle = ink), g.stroke();

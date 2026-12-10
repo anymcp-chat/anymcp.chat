@@ -15,7 +15,7 @@ async function json(res, what) {
     data = { raw: body.slice(0, 300) };
   }
   if (!res.ok) {
-    const err = new Error(`${what}: ${res.status} ${data.error ?? data.message ?? body.slice(0, 300)}`.trim());
+    const err = new Error(`${what}: ${res.status} ${data.error?.message ?? data.error ?? data.message ?? body.slice(0, 300)}`.trim());
     err.status = res.status;
     err.code = data.error;
     throw err;

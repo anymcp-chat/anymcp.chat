@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import zlib from "node:zlib";
-import { STYLE, grey, popart, render, frameStyles } from "./canvas.mjs";
+import { STYLE, grey, popart, render, frameStyles, frameMs, easeOf } from "./canvas.mjs";
 
 const DIR = path.join(process.env.ANYMCP_HOME || path.join(os.homedir(), "anymcp"), "studio"), MAX = 8;
 const read = (f) => { try { return JSON.parse(fs.readFileSync(path.join(DIR, f), "utf8")); } catch { return null; } };
@@ -84,6 +84,13 @@ const STYLE_SCHEMA = { type: "object", properties: {
   border: { type: "object", description: "a sticker border around the kept subject (with keep): its colour, and its width as a fraction of the panel (0.005 thin, 0.02 bold, 0 removes it)", properties: { color: HEXC, width: { type: "number", minimum: 0, maximum: 0.06 } } },
   motion: { type: "string", enum: ["flicker", "wobble", "pulse", "none"], description: "the print moves on the page, and Save makes a looping GIF: flicker cycles the palettes (the grid's, else the colours swapped round), wobble drifts the colour patches off the dots like a misregistered screen, pulse makes the dots breathe; none stops it. A collage's pieces can also move on their own (a piece's move)" },
   speed: { type: "number", minimum: 0.25, maximum: 3, description: "how fast the motion plays: 1 as is, 0.5 half as fast, 2 twice" },
+  animation: { type: "object", description: "a keyframe timeline you choreograph, like CSS @keyframes, looping (with or without a motion and pieces' moves; none: null). Each track keyframes one prop of one thing; between keys it tweens (numbers, [x, y], shapes with the same number of points, #rrggbb colours) along the ease into the next key; before its first key a track holds that value, after its last the last. Hold a pose by repeating a value; stagger tracks' times so things happen in turn", properties: {
+    duration: { type: "number", minimum: 0.5, maximum: 6, description: "the loop in seconds (default 2)" }, fps: { type: "integer", minimum: 4, maximum: 12, description: "frames a second (default 10); duration × fps is at most 24 frames" },
+    tracks: { type: "array", minItems: 1, maxItems: 24, items: { type: "object", properties: {
+      target: { type: "string", description: '"pieces[i]" (props at, angle, size, visible), "patches[i]" (color, opacity, offset [dx, dy], poly, ellipse, visible), "stickers[i]" (at, size, angle, visible), "caption" (at, scale 0.2-2, angle, color, bg, visible), or none: the print (paper, ink, dots, contrast, brightness)' },
+      prop: { type: "string" },
+      keys: { type: "array", minItems: 1, maxItems: 12, items: { type: "object", properties: { t: { type: "number", minimum: 0, maximum: 1, description: "when, as a fraction of the loop, in order" }, value: { description: "the prop's value at t (visible: true or false)" }, ease: { type: "string", description: "the curve into this key: linear (default), ease, ease-in, ease-out, ease-in-out, back (overshoots and settles), bounce (lands, bounces), elastic (springs), steps(n) (jumps), cubic-bezier(x1, y1, x2, y2)" } }, required: ["t", "value"] } },
+    }, required: ["prop", "keys"] } } }, required: ["tracks"] },
   panels: { type: "array", maxItems: 4, description: "a 2×2 grid: each panel's paper and its patch colours (colors[k] for patches[k])", items: { type: "object", properties: { paper: HEXC, colors: { type: "array", items: HEXC } } } },
   caption: { type: "object", description: "a comic burst over the print, drawn by the page (not in your preview); at is its centre, and the bottom-right corner (x over 0.4 and y over 0.88) stays clear: the anymcp.chat mark goes there when the user saves", properties: { text: { type: "string", maxLength: 24 }, color: HEXC, bg: HEXC, at: PT } },
   stickers: { type: "array", maxItems: 8, description: "emoji stickers over the print, die-cut with a white edge and a drop shadow, drawn by the page (not in your preview); the bottom-right corner (x over 0.4 and y over 0.88) stays clear: the anymcp.chat mark goes there when the user saves", items: { type: "object", properties: { emoji: { type: "string", description: "one emoji: 🌈 ☀️ ⭐ 💖 ✨ 🌸 ⚡ 🍒 🦋 👑 💋 🔥 🍭 …" }, at: { ...PT, description: "its centre, 0-1" }, size: { type: "number", minimum: 0.06, maximum: 0.35, description: "its width as a fraction of the print" }, angle: { type: "number", minimum: -180, maximum: 180, description: "degrees, clockwise" } }, required: ["emoji", "at", "size"] } },
@@ -105,7 +112,7 @@ const STEPS = {
   add_colours: { keys: ["paper", "ink", "patches"], description: "Step 3: the colours: the paper (the background), the ink, and the flat patches (all of them: this replaces the last set). Choose the paper for this photo (yellow, blue, green, orange, red, purple or pink, whichever clashes best with the subject); don't reach for pink by default." },
   make_collage: { keys: ["pieces"], description: "Instead of one print, when there are several photos, one deserves it, or the subject needs a setting (paint one with paint_photo add: true): a collage of cut-outs (all of them: this replaces the last set). The paper, ink, patches (the background now), contrast and dots still apply. An empty list goes back to one print." },
   make_grid: { keys: ["panels"], description: "Optional: a 2×2 grid, each panel recoloured. An empty list goes back to one print." },
-  add_motion: { keys: ["motion", "speed"], description: "Optional, last: make the print move, and how fast (drawn by the page, not in your preview). To move one cut-out of a collage (a surfer riding, a sun rising), give that piece a move in make_collage; it plays with or without a motion here." },
+  add_motion: { keys: ["motion", "speed", "animation"], description: "Optional, last: make the print move, and how fast. A motion is a ready-made loop; an animation is yours to choreograph, keyframe by keyframe: anything can move, turn, grow, change colour, appear or disappear, with its own easing and timing, one thing after another (sunglasses dropping onto a face with a bounce, then a DEAL WITH IT burst popping in with back, a hold, and they lift off to loop). One idea, one main move, the rest in support. For a collage piece, a move in make_collage is the shortcut for a simple there-and-back. You see the motion as a filmstrip of frames (stickers as white discs, the caption as its oval)." },
   add_caption: { keys: ["caption"], description: "Optional: a comic burst with a short caption, drawn by the page (not in your preview). No text removes it." },
   add_stickers: { keys: ["stickers"], description: "Optional: emoji stickers (a rainbow, a sun, hearts, sparkles…), 1-4 picked to suit the subject and placed off the face, like stickers slapped on a print (all of them: this replaces the last set; an empty list removes them). Drawn by the page, not in your preview." },
 };
@@ -118,6 +125,7 @@ export const TOOLS = [
   ...Object.entries(STEPS).map(([name, t]) => ({ name, description: `${t.description} Returns the new print and the guide.`, inputSchema: part(t.keys) })),
   { name: "edit_patch", description: "One patch at a time, leaving the others as they are: change patches[index] (its colour, shape, clean or opacity), add one (index = the number of patches), or remove it (remove: true). Returns the new print and the guide.", inputSchema: { type: "object", properties: { index: { type: "integer", minimum: 0, maximum: 16 }, patch: P.patches.items, remove: { type: "boolean" } }, required: ["index"] } },
   { name: "critique", description: "A critique round, after a pass of steps: the photo, the print and the guide, through a different lens each round (describe and analyse, interpret, judge, then a studio crit). Do at least 3 rounds: after each, fix the weakest thing with a step tool, or undo a step that made it worse.", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } },
+  { name: "start_over", description: "When the print is beyond saving (a low critique score, fixes that keep failing, an idea that doesn't work): back to the bare photos (the style as they came in), to redo it from the crop with a different idea. Undo brings the old one back. Returns the print and the guide.", inputSchema: { type: "object", properties: {} } },
   { name: "undo", description: "Takes back the last step (up to 5), as it was before it. Returns the print and the guide.", inputSchema: { type: "object", properties: {} } },
   { name: "share_link", description: "Makes a public link to the finished print (not the photo), shown under the print on the page; the user can delete it.", inputSchema: { type: "object", properties: {} } },
 ];
@@ -125,9 +133,9 @@ const text = (s, isError) => ({ content: [{ type: "text", text: s }], ...(isErro
 // RGBA as a PNG for the agent: no dependencies.
 const CRC = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
 const crc32 = (b) => { let c = ~0; for (const x of b) c = CRC[(c ^ x) & 255] ^ (c >>> 8); return ~c >>> 0; };
-function png(px, W) {
-  const raw = new Uint8Array(W * (W * 3 + 1));
-  for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) raw.set(px.subarray((y * W + x) * 4, (y * W + x) * 4 + 3), y * (W * 3 + 1) + 1 + x * 3);
+function png(px, W, H = W) {
+  const raw = new Uint8Array(H * (W * 3 + 1));
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) raw.set(px.subarray((y * W + x) * 4, (y * W + x) * 4 + 3), y * (W * 3 + 1) + 1 + x * 3);
   const z = zlib.deflateSync(raw);
   const chunk = (type, data) => {
     const b = new Uint8Array(12 + data.length), v = new DataView(b.buffer);
@@ -137,7 +145,7 @@ function png(px, W) {
     return b;
   };
   const ihdr = new Uint8Array(13), hv = new DataView(ihdr.buffer);
-  hv.setUint32(0, W), hv.setUint32(4, W), ihdr.set([8, 2, 0, 0, 0], 8); // 8-bit RGB
+  hv.setUint32(0, W), hv.setUint32(4, H), ihdr.set([8, 2, 0, 0, 0], 8); // 8-bit RGB
   return Buffer.concat([Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10), chunk("IHDR", ihdr), chunk("IDAT", z), chunk("IEND", new Uint8Array())]).toString("base64");
 }
 const W = 384, grid = (x, y) => { // the guide's lines: every 0.1, a heavier one at 0.5
@@ -148,12 +156,29 @@ const W = 384, grid = (x, y) => { // the guide's lines: every 0.1, a heavier one
 // and each piece's crop with the guide (for cutting).
 function views(photos, style) {
   const ph = photos.map((p) => ({ lum: unb64(p.lum), w: p.w, h: p.h })), px = render(ph, style, W), img = (data) => ({ type: "image", data, mimeType: "image/png" });
-  if (!style.pieces?.length) return [{ type: "text", text: "The print, then the guide:" }, img(png(px, W)), img(guidePng({ ...(photos[style.photo ?? 0] ?? photos[0]), style }))];
+  if (!style.pieces?.length) return [{ type: "text", text: "The print, then the guide:" }, img(png(px, W)), img(guidePng({ ...(photos[style.photo ?? 0] ?? photos[0]), style })), ...strip(ph, style)];
   const over = px.slice();
   for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) { const c = grid(x, y); if (c) over.set(c, (y * W + x) * 4); }
   const out = [{ type: "text", text: "The collage, then over the guide (for at and size):" }, img(png(px, W)), img(png(over, W))];
   for (const [i, pc] of style.pieces.entries()) out.push({ type: "text", text: `Piece ${i} (photo ${pc.photo}), its crop over the guide (for keep and its patches):` }, img(guidePng({ ...(photos[pc.photo] ?? photos[0]), style: { crop: pc.crop } })));
-  return out;
+  return [...out, ...strip(ph, style)];
+}
+// A moving print as a filmstrip: 8 frames across the loop, 4 a row, the page's stickers as white discs and its caption as its
+// oval (so the choreography shows), on a dark gutter.
+function strip(ph, style) {
+  const fr = frameStyles(style), T = 192, G = 4, Wd = 4 * T + 5 * G, Ht = 2 * T + 3 * G, out = new Uint8ClampedArray(Wd * Ht * 4).fill(40);
+  if (fr.length < 2) return [];
+  const pick = [...Array(Math.min(8, fr.length)).keys()].map((i) => Math.floor((i * fr.length) / Math.min(8, fr.length)));
+  pick.forEach((f, i) => {
+    const st = fr[f], px = render(ph, st, T), X = G + (i % 4) * (T + G), Y = G + (i >> 2) * (T + G);
+    const oval = (cx, cy, rx, ry, c) => { for (let y = 0; y < T; y++) for (let x = 0; x < T; x++) { const d = ((x / T - cx) / rx) ** 2 + ((y / T - cy) / ry) ** 2; if (d <= 1) px.set(d > 0.8 ? [23, 23, 28] : c, (y * T + x) * 4); } };
+    for (const t of st.stickers ?? []) if (t.visible !== false) oval(t.at[0], t.at[1], t.size / 2, t.size / 2, [255, 255, 255]);
+    const cap = st.caption;
+    if (cap?.text && cap.visible !== false) oval(...(cap.at ?? [0.26, 0.16]), 0.28 * (cap.scale ?? 1), 0.17 * (cap.scale ?? 1), [1, 3, 5].map((k) => parseInt((cap.bg ?? "#ffd23f").slice(k, k + 2), 16)));
+    for (let y = 0; y < T; y++) out.set(px.subarray(y * T * 4, (y + 1) * T * 4), ((Y + y) * Wd + X) * 4);
+  });
+  const ms = frameMs(style);
+  return [{ type: "text", text: `The motion, a filmstrip: ${pick.length} of its ${fr.length} frames (${ms} ms each, a ${((fr.length * ms) / 1000).toFixed(1)} s loop), left to right, then the next row; frame ${pick.map((f) => f).join(", ")}:` }, { type: "image", data: png(out, Wd, Ht), mimeType: "image/png" }];
 }
 function guidePng(a) { // the crop in grey (contrast 0: no dots, just the photo), with a line every 0.1 and a heavier one at 0.5
   const px = popart(unb64(a.lum), a.w, a.h, { crop: a.style.crop, contrast: 0.0001, paper: "#ffffff" }, W), lum = unb64(a.lum);
@@ -184,6 +209,18 @@ function badStyle(s, n = 1) {
   }
   if (s.motion !== undefined && !["flicker", "wobble", "pulse"].includes(s.motion)) return "motion: flicker, wobble, pulse or none";
   if (!num(s.speed, 0.25, 3)) return "speed: 0.25-3";
+  if (s.animation !== undefined) {
+    const an = s.animation, PROPS = { pieces: ["at", "angle", "size", "visible"], patches: ["color", "opacity", "offset", "poly", "ellipse", "visible"], stickers: ["at", "size", "angle", "visible"], caption: ["at", "scale", "angle", "color", "bg", "visible"], "": ["paper", "ink", "dots", "contrast", "brightness"] };
+    if (!an || typeof an !== "object" || !num(an.duration, 0.5, 6) || !(an.fps === undefined || (Number.isInteger(an.fps) && an.fps >= 4 && an.fps <= 12)) || !Array.isArray(an.tracks) || !an.tracks.length || an.tracks.length > 24) return "animation: {duration 0.5-6 s, fps 4-12, tracks: 1-24}";
+    for (const tr of an.tracks) {
+      const [, list, i] = /^(pieces|patches|stickers)\[(\d+)\]$/.exec(tr?.target ?? "") ?? [], where = list ?? tr?.target ?? "";
+      if (!PROPS[where] || (list && !s[list]?.[i]) || (where === "caption" && !s.caption)) return `a track's target: ${tr?.target} isn't there (pieces[i], patches[i], stickers[i] or caption, as they are now, or none for the print)`;
+      if (!PROPS[where].includes(tr.prop)) return `${tr.target ?? "the print"}'s props: ${PROPS[where].join(", ")}`;
+      if (!Array.isArray(tr.keys) || !tr.keys.length || tr.keys.length > 12 || tr.keys.some((k, j) => !k || !num(k.t, 0, 1) || typeof k.t !== "number" || k.value === undefined || (j && k.t < tr.keys[j - 1].t) || (k.ease !== undefined && !easeOf(k.ease)))) return `${tr.target ?? "the print"} ${tr.prop}: 1-12 keys of {t 0-1 in order, value, ease: linear, ease, ease-in, ease-out, ease-in-out, back, bounce, elastic, steps(n) or cubic-bezier(x1, y1, x2, y2)}`;
+      if (tr.prop === "visible" ? tr.keys.some((k) => typeof k.value !== "boolean") : tr.prop === "offset" ? tr.keys.some((k) => !pt(k.value)) : tr.prop === "scale" && tr.keys.some((k) => typeof k.value !== "number" || !num(k.value, 0.2, 2))) return `${tr.target} ${tr.prop}: ${tr.prop === "visible" ? "true or false" : tr.prop === "offset" ? "[dx, dy]" : "0.2-2"}`;
+    }
+    for (const [k, f] of frameStyles(s).entries()) { const why = badStyle({ ...f, motion: undefined, panels: s.panels }, n); if (why) return `animation, frame ${k}: ${why}`; } // every frame a valid style, the mark's corner clear
+  }
   if (s.border !== undefined && !(s.border && /^#[0-9a-f]{6}$/i.test(s.border.color) && num(s.border.width, 0, 0.06))) return "border: {color: #rrggbb, width 0-0.06}";
   if (s.panels !== undefined && !(Array.isArray(s.panels) && s.panels.length === 4 && s.panels.every((p) => p && col(p.paper) && (p.colors === undefined || (Array.isArray(p.colors) && p.colors.every(col)))))) return "panels: 4 of {paper, colors: [#rrggbb per patch]}";
   if (s.caption !== undefined && !(s.caption && typeof s.caption.text === "string" && s.caption.text.length <= 24 && col(s.caption.color) && col(s.caption.bg) && (s.caption.at === undefined || pt(s.caption.at)))) return "caption: {text (up to 24 characters), color, bg, at: [x, y]}";
@@ -191,7 +228,7 @@ function badStyle(s, n = 1) {
   if (s.stickers !== undefined && !(Array.isArray(s.stickers) && s.stickers.length <= 8 && s.stickers.every((t) => t && typeof t.emoji === "string" && t.emoji.length <= 16 && EMOJI.test(t.emoji) && pt(t.at) && typeof t.size === "number" && num(t.size, 0.06, 0.35) && num(t.angle, -180, 180)))) return "stickers: up to 8 of {emoji: one emoji, at: [x, y], size 0.06-0.35, angle}";
   // The mark's corner (studio.html's mark(), added on Save): a sticker's square, or the caption burst's reach, stays out of it.
   const inCorner = (x, y, rx, ry) => x + rx > 0.4 && y + ry > 0.88;
-  if (s.stickers?.some((t) => inCorner(t.at[0], t.at[1], t.size / 2, t.size / 2)) || (s.caption?.text && inCorner(...(s.caption.at ?? [0.26, 0.16]), 0.3, 0.2))) return "keep the bottom-right corner (x over 0.4 and y over 0.88) clear, sticker edges and the caption burst included: the anymcp.chat mark goes there when the user saves. Move it up or left.";
+  if (s.stickers?.some((t) => t.visible !== false && inCorner(t.at[0], t.at[1], t.size / 2, t.size / 2)) || (s.caption?.text && s.caption.visible !== false && inCorner(...(s.caption.at ?? [0.26, 0.16]), 0.3 * (s.caption.scale ?? 1), 0.2 * (s.caption.scale ?? 1)))) return "keep the bottom-right corner (x over 0.4 and y over 0.88) clear, sticker edges and the caption burst included: the anymcp.chat mark goes there when the user saves. Move it up or left.";
   return null;
 }
 // Critique rounds, a different lens each: the classic four steps (describe, analyse, interpret, judge), read as pop art, the second through the colour (paper, palette, opacity), then a studio crit.
@@ -201,8 +238,8 @@ const CRIT = [
   "Judge. Would it hold up across a room, and as a thumbnail in a feed? Is anything timid (a colour that doesn't clash, a crop that hedges, dots too fine to read as a screen) or fussy (outlines that trace too carefully, too many patches)? Anything you painted: does it share the photo's dot screen and palette, so it all reads as one print, or does it look like clip-art pasted on? Is the user's subject still the hero, with the painted things and stickers framing it, not competing? Is it an idea (a sunset that makes them a movie star, waves they surf on) or decoration? Would they save it and share it?",
   "Studio crit: what's working (keep it), what isn't, and one bold what-if you haven't tried: a painted setting or a cut-out sticker you painted, a stranger crop, a palette nobody would expect.",
 ];
-// When the print moves (from the judge round on): the motion, and the far end of the pieces' moves, since previews are stills.
-const MOTION = "Then the motion, which you can't see play: does it carry the idea (the surfer rides the wave, the sun rises over the sea) or is it decoration? One main move with the rest still or small reads; everything moving at once jitters. Does a moving piece stay in the frame, on its setting (not sliding off the wave, floating over the beach), off the faces and clear of the bottom-right corner, all the way? Does the speed suit the mood (a lazy sun slow, a POW fast)? Would a different motion, a smaller move, or none be stronger?";
+// When the print moves (from the judge round on): the motion, read from the filmstrip.
+const MOTION = "Then the motion, frame by frame in the filmstrip: does it carry the idea (the surfer rides the wave, the sunglasses land on the face) or is it decoration? Choreography: one main move with the rest still or in support, things happening in turn, not all at once. Timing: does each beat get time to read, and is there a hold before it loops? Easing: does a landing bounce or settle (back, bounce), a drop accelerate (ease-in), or is it all linear and mechanical? Does every moving thing stay in the frame, on its setting (not sliding off the wave), off the faces and clear of the bottom-right corner, all the way? Would a smaller move, a different ease, or none be stronger?";
 function artTool(name, a = {}) {
   if (name === "upload_photo") return upload(a.add === true);
   if (name === "paint_photo") return paint(a);
@@ -228,25 +265,34 @@ function artTool(name, a = {}) {
     if (style.caption && !style.caption.text) delete style.caption;
     if (style.stickers?.length === 0) delete style.stickers;
     if (style.motion === "none") delete style.motion;
+    if (style.animation === null) delete style.animation;
     if (style.pieces?.length === 0) delete style.pieces;
     const why = badStyle(style, n);
     if (why) return text(why, true);
-    art.history = [...(art.history ?? []), art.style].slice(-5), art.style = style;
+    art.history = [...(art.history ?? []), art.style].slice(-5), art.style = style, (art.edits = (art.edits ?? 0) + 1);
     write("art.json", art);
-    return { content: [{ type: "text", text: "Done." }, ...shown(style)] };
+    return { content: [{ type: "text", text: "Done. Check it against what you set out to fix: if that still fails, go again or undo." }, ...shown(style)] };
+  }
+  if (name === "start_over") {
+    art.history = [...(art.history ?? []), art.style].slice(-5), art.style = STYLE, (art.edits = (art.edits ?? 0) + 1);
+    write("art.json", art);
+    return { content: [{ type: "text", text: "Started over: the bare photos. Redo it from the crop, with a different idea from the one that failed." }, ...shown(art.style)] };
   }
   if (name === "undo") {
     if (!art.history?.length) return text("Nothing to undo: this is the print as the photo came in, or 5 steps back.", true);
-    art.style = art.history.pop();
+    art.style = art.history.pop(), (art.edits = (art.edits ?? 0) + 1);
     write("art.json", art);
     return { content: [{ type: "text", text: `Undone. Style: ${JSON.stringify(art.style)}` }, ...shown(art.style)] };
   }
   if (name === "critique") {
-    art.rounds = (art.rounds ?? 0) + 1;
+    const turn = (() => { try { return fs.readFileSync(path.join(DIR, "turn"), "utf8"); } catch { return ""; } })(); // the user's latest message (server.mjs): a new request, a new set of rounds
+    if (art.turn !== turn) (art.rounds = 0), (art.turn = turn);
+    else if (art.rounds && art.critEdits === (art.edits ?? 0)) return text(`Nothing has changed since round ${art.rounds}: act on that critique first (every fix it called for, each checked), then critique again.`, true);
+    art.rounds = (art.rounds ?? 0) + 1, (art.critEdits = art.edits ?? 0);
     write("art.json", art);
-    const moving = art.rounds >= 3 && (art.style.motion || art.style.pieces?.some((p) => p.move)), far = art.style.pieces?.some((p) => p.move) && frameStyles(art.style)[6];
-    const lens = CRIT[Math.min(art.rounds, CRIT.length) - 1] + (moving ? ` ${MOTION} (Motion: ${art.style.motion ?? "only the pieces"}, speed ${art.style.speed ?? 1}.)` : ""), next = art.rounds < 3 ? `At least ${3 - art.rounds} more round${art.rounds === 2 ? "" : "s"} to go.` : "Stop when nothing would make it better.";
-    return { content: [{ type: "text", text: `Critique, round ${art.rounds}. ${desc}\n\n${lens} First compare it with the photos: would someone who knows them recognise them at a glance? Be as hard on it as a tutor at an art-school crit: name what fails, not what is fine. Tell the user your critique in a sentence or two, as one artist to another, then act on it with a change they can see: when something fundamental fails (the person unrecognisable, the crop cutting the face or showing the wrong part, patches drowning the features), go back and redo that step, the crop first, as many steps as it takes; undo a step that made it worse. A nudge that changes nothing visible doesn't count as a round. ${next} The photo${n > 1 ? "s" : ""}, then the work:` }, ...colour, ...shown(art.style), ...(moving && far ? [{ type: "text", text: "The collage at the far end of its pieces' moves (the loop eases between this and the first):" }, { type: "image", data: png(render(photos.map((p) => ({ lum: unb64(p.lum), w: p.w, h: p.h })), far, W), W), mimeType: "image/png" }] : [])] };
+    const moving = art.rounds >= 3 && frameStyles(art.style).length > 1;
+    const lens = CRIT[Math.min(art.rounds, CRIT.length) - 1] + (moving ? ` ${MOTION}` : ""), next = art.rounds < 3 ? `At least ${3 - art.rounds} more round${art.rounds === 2 ? "" : "s"} to go.` : "Stop when nothing would make it better.";
+    return { content: [{ type: "text", text: `Critique, round ${art.rounds}. ${desc}\n\n${lens} First compare it with the photos: would someone who knows them recognise them at a glance? Be as hard on it as a tutor at an art-school crit: name what fails, not what is fine. Tell the user your critique in a sentence or two, as one artist to another, then score it out of 10 as a print someone would save and share, and act to match: 8 or more, polish the one weakest thing (or stop, past round 3); 5-7, fix every failing thing you named, not just one, a step each; below 5, or when the idea itself doesn't work (the person unrecognisable, the crop wrong, a collage that's a mess, a motion that fights the picture), start_over and rebuild it with a different idea, rather than patching. After each step, look at the new print: did it fix what you named? If not, go again another way, or undo; a fix that didn't land isn't done. A nudge that changes nothing visible doesn't count. ${next} The photo${n > 1 ? "s" : ""}, then the work:` }, ...colour, ...shown(art.style)] };
   }
   if (name === "share_link") return text("The page is making the link now; it shows under the print.");
   return text(`unknown tool ${name}`, true);
