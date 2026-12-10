@@ -1112,11 +1112,14 @@ async function handle(req, env, cors, waitUntil) {
       // Signing in to Fly again after Fly stopped accepting the agent's own sign-in (POST /api/enable { fly: true }).
       if (flow?.reconnect && flow.step !== "error" && (await lock(env, k)))
         try {
-          const done = await advance(env, flow, t)
-            .then(async (d) => d && (await sprites(flow.creds).get(agent.sprite).catch((e) => Promise.reject(e.status === 404 ? new Error("That Fly account doesn't have your agent. Sign in with the account you turned it on with.") : e)), true))
-            .catch((e) => void to(flow, "error", "", e.message));
-          if (done) await put(env, "agents", k, Object.assign(agent, { assertion: flow.assertion })), (flow = null);
-          await put(env, "flows", k, flow);
+          flow = await get(env, "flows", k); // again under the lock: a Cancel may have dropped it since (CancelSetup.tla)
+          if (flow?.reconnect && flow.step !== "error") {
+            const done = await advance(env, flow, t)
+              .then(async (d) => d && (await sprites(flow.creds).get(agent.sprite).catch((e) => Promise.reject(e.status === 404 ? new Error("That Fly account doesn't have your agent. Sign in with the account you turned it on with.") : e)), true))
+              .catch((e) => void to(flow, "error", "", e.message));
+            if (done) await put(env, "agents", k, Object.assign(agent, { assertion: flow.assertion })), (flow = null);
+            await put(env, "flows", k, flow);
+          }
         } finally {
           await unlock(env, k);
         }
@@ -1135,6 +1138,8 @@ async function handle(req, env, cors, waitUntil) {
     }
     if (flow && flow.step !== "error" && (await lock(env, k))) {
       try {
+        // Read again under the lock: a Cancel may have dropped it since, and advancing our old copy would bring it back (CancelSetup.tla)
+        if (!(flow = await get(env, "flows", k)) || flow.step === "error") return send(200, { agent: null, flow: flowView(flow), setup: t.setup?.name, ...(hosted && { hosted }) }, cors);
         const done = await advance(env, flow, t).catch((e) => void to(flow, "error", "", e.message));
         if (done === "done") {
           const { tenant, sub, email, sprite, url, connection, claude, source, assertion, fly, hosted } = flow;
