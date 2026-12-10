@@ -109,7 +109,7 @@ export function render(photos, style, size) {
 
 // Motion: the frames' styles. flicker: the grid's palettes one at a time (else the colours swapped round); wobble: the
 // patches drift in a small circle off the dots; pulse: the dots breathe. And a collage's pieces with move: each eases to its
-// move.to, angle and size and back over the loop (12 frames), starting phase (0-1) of the way in. speed: 0.25-3 times as fast.
+// move.to, angle and size and back over the loop (12 frames), starting phase (0-1) of the way in, and with show (0.1-0.9) only there that part of the loop, round the far end. speed: 0.25-3 times as fast.
 export const MS = { flicker: 400, wobble: 90, pulse: 110 };
 export const frameMs = (s) => Math.round((s.pieces?.some((p) => p.move) ? 100 : MS[s.motion] ?? 100) / (s.speed ?? 1));
 export function frameStyles(s) {
@@ -120,9 +120,10 @@ export function frameStyles(s) {
     const f = fr[Math.floor((k * fr.length) / 12)];
     return { ...f, pieces: f.pieces.map((p) => {
       if (!p.move) return p;
-      const m = p.move, e = (1 - Math.cos(2 * Math.PI * (k / 12 + (m.phase ?? 0)))) / 2, at = p.at ?? [0.5, 0.5];
+      const m = p.move, u = (k / 12 + (m.phase ?? 0)) % 1, e = (1 - Math.cos(2 * Math.PI * u)) / 2, at = p.at ?? [0.5, 0.5];
+      if (m.show && Math.abs(u - 0.5) >= m.show / 2) return null;
       return { ...p, at: m.to ? [mix(at[0], m.to[0], e), mix(at[1], m.to[1], e)] : at, angle: mix(p.angle ?? 0, m.angle ?? p.angle ?? 0, e), size: mix(p.size ?? 0.5, m.size ?? p.size ?? 0.5, e) };
-    }) };
+    }).filter(Boolean) };
   });
 }
 function baseFrames(s) {
