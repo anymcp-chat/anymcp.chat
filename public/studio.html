@@ -35,6 +35,7 @@ button.go:focus-visible{outline:2px solid #3d93ff;outline-offset:3px}
 button.go:disabled{opacity:.5;cursor:default}
 .note{font-size:14px;margin-top:16px}
 #link{font-size:14px;margin:12px 0 0;word-break:break-all}#link a{color:inherit}
+#mailme{font-size:14px;margin:8px 0 0;display:flex;flex-wrap:wrap;gap:8px;align-items:center}#mailme label{width:100%}#mailme input{flex:1;min-width:0;font:inherit;font-size:16px;padding:8px 10px;border:1px solid #e7e5e1;border-radius:8px}#mailme [role=status]{width:100%}
 #mine{font-size:14px;margin-top:16px}#mine ul{list-style:none;padding:0;margin:6px 0 0}#mine li{display:flex;align-items:center;gap:12px;flex-wrap:wrap}#mine a{color:inherit}
 #mine button{font:inherit;font-size:14px;color:#b3261e;background:none;border:0;padding:10px 4px;cursor:pointer;min-height:44px}
 </style>
@@ -242,6 +243,20 @@ $("share").onclick = async () => {
     localStorage.setItem(PIECES, JSON.stringify([{ id: d.id, key: d.key, at: Date.now() }, ...mine()]));
     list();
     $("link").innerHTML = 'Your link: <a href="/p/' + d.id + '">' + d.url.replace(/^https:\/\//, "") + "</a>";
+    // Email me: the private owner link (/p/<id>#k=<key>), so the print stays theirs to save or delete from any browser.
+    $("mailme")?.remove();
+    const f = Object.assign(document.createElement("form"), { id: "mailme" });
+    f.innerHTML = '<label for="mailto">Email me the private owner link, to save or delete this print from any browser</label><input id="mailto" type="email" autocomplete="email" required placeholder="you@example.com"><button type="submit" class="go alt">Send</button><span role="status"></span>';
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const btn = f.querySelector("button"), st = f.querySelector("[role=status]");
+      btn.disabled = true, (st.textContent = "Sending…");
+      const r = await fetch("/api/playground/piece/" + d.id + "/email", { method: "POST", headers: { "content-type": "application/json", "x-delete-key": d.key }, body: JSON.stringify({ email: f.mailto.value }) }).catch(() => null);
+      const j = await r?.json().catch(() => ({}));
+      if (r?.ok) return f.replaceChildren("Sent. Don't forward it: anyone with the owner link can delete the print.");
+      st.textContent = j?.error || "Couldn't send it. Try again.", (btn.disabled = false);
+    };
+    $("link").after(f);
     if (navigator.share) await navigator.share({ url: d.url, title: "Pop art made with Claude", text: "My photo as a pop-art print, art-directed by Claude" }).catch(() => {});
     else await navigator.clipboard?.writeText(d.url).then(() => $("link").append(" (copied)"), () => {});
   } catch (e) { say(e.message); }

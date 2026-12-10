@@ -997,6 +997,7 @@ async function piecePage(env, id) {
 <style>body{margin:0;font:16px/1.6 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#17171c;background:#fff}main{max-width:640px;margin:0 auto;padding:24px}img{display:block;width:100%;height:auto;border-radius:10px;border:1px solid #e7e5e1;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}h1{font-size:24px;letter-spacing:-.02em;margin:8px 0 16px}.row{display:flex;flex-wrap:wrap;gap:12px;margin-top:20px}a.go,button.go{font:inherit;font-weight:600;padding:10px 18px;border-radius:999px;border:1px solid #17171c;background:#17171c;color:#fff;text-decoration:none;min-height:44px;box-sizing:border-box;cursor:pointer}button.go{background:#fff;color:#b3261e;border-color:#b3261e}button.go.save{background:#17171c;color:#fff;border-color:#17171c}a.go:focus-visible,button.go:focus-visible{outline:2px solid #3d93ff;outline-offset:3px}.back{display:inline-block;padding:10px 0;margin:-10px 0 6px;color:#55555e;font-size:14px;text-decoration:none}.back:hover{color:#17171c}</style></head>
 <body><main><a class="back" href="/studio">← Pop Art Studio</a><picture>${p.gif ? `<source srcset="${esc(`${base(env)}/api/playground/piece/${id}.gif`)}" type="image/gif" media="(prefers-reduced-motion: no-preference)">` : ""}<img src="${img}" width="1080" height="1080" draggable="false" alt="A pop-art halftone print of a photo, with flat colour patches"></picture><div class="row"><a class="go" href="/studio">Make your own</a></div></main>
 <script type="module">import{mark}from"/runtime/canvas.mjs";const img=document.querySelector("main img");img.oncontextmenu=(e)=>e.preventDefault();
+const h=/^#k=([0-9a-f]{32})$/.exec(location.hash);if(h){localStorage.setItem("anymcp:pieces",JSON.stringify([{id:"${id}",key:h[1],at:Date.now()},...JSON.parse(localStorage.getItem("anymcp:pieces")||"[]").filter((p)=>p.id!=="${id}")]));history.replaceState(null,"",location.pathname)}
 const k=JSON.parse(localStorage.getItem("anymcp:pieces")||"[]").find((p)=>p.id==="${id}");if(k){const s=Object.assign(document.createElement("button"),{className:"go save",type:"button",textContent:"Save image"});document.querySelector("a.go").replaceWith(s);
 ${p.mgif ? `const mg=fetch("${esc(`${base(env)}/api/playground/piece/${id}-mark.gif`)}").then((r)=>r.ok?r.blob():null).catch(()=>null);s.textContent="Save GIF";` : ""}
 s.onclick=async()=>{${p.mgif ? `const g=await mg;if(g){const f=new File([g],"pop-art-anymcp.gif",{type:"image/gif"});if(matchMedia("(pointer: coarse)").matches&&navigator.canShare?.({files:[f]}))return navigator.share({files:[f]}).catch(()=>{});const a=Object.assign(document.createElement("a"),{href:URL.createObjectURL(f),download:f.name});return a.click()}` : ""}const im=new Image();im.src="${img}";await im.decode();const c=Object.assign(document.createElement("canvas"),{width:1080,height:1080}),x=c.getContext("2d");x.drawImage(im,0,0,1080,1080),mark(x);const f=new File([await new Promise((ok)=>c.toBlob(ok,"image/png"))],"pop-art-anymcp.png",{type:"image/png"});
@@ -1019,6 +1020,21 @@ async function playground(req, env, waitUntil) {
   }
   if (!env.SPRITES2_TOKEN || !env.SIGN_KEY) return send(503, { error: "The studio isn't set up here." });
   await init(env.DB);
+  if (/^\/api\/playground\/piece\/[0-9a-f]{16}\/email$/.test(path) && req.method === "POST") { // the private link to the sharer's inbox; the delete key is the proof
+    const id = path.split("/")[4], p = await get(env, "flows", `piece:${id}`), k = req.headers.get("x-delete-key") ?? "", to = String((await body(req)).email ?? "").trim();
+    if (!p || k.length !== 32 || k !== p.key) return send(404, { error: "not found" });
+    if (to.length > 254 || !/^[^\s@<>",]+@[^\s@<>",]+\.[a-z]{2,}$/i.test(to)) return send(400, { error: "That email address doesn't look right." });
+    if (!env.RESEND_API_KEY) return send(503, { error: "Email isn't set up here." });
+    if ((await limited(env, `mail:${req.headers.get("cf-connecting-ip") ?? "unknown"}`, 10)) || (await limited(env, `mailto:${to.toLowerCase()}`, 5))) return send(429, { error: "Too many emails in the last hour. Try again later." });
+    const pub = `${base(env)}/p/${id}`, own = `${pub}#k=${k}`;
+    const r = await fetch("https://api.resend.com/emails", { method: "POST", headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, "content-type": "application/json" }, body: JSON.stringify({
+      from: "Pop Art Studio <notify@anymcp.chat>", to: [to], subject: "Your pop-art print on anymcp.chat",
+      text: `Your print: ${pub}\nShare that link with anyone.\n\nYour private owner link (don't forward it: anyone with it can delete the print):\n${own}\nOpen it in any browser to save or delete the print there.\n\nanymcp.chat`,
+      html: `<p>Your print: <a href="${esc(pub)}">${esc(pub.replace(/^https:\/\//, ""))}</a><br>Share that link with anyone.</p><p><b>Your private owner link</b> (don't forward it: anyone with it can delete the print):<br><a href="${esc(own)}">Open as the owner</a><br>Open it in any browser to save or delete the print there.</p><p>anymcp.chat</p>`,
+    }) });
+    if (!r.ok) return console.error("piece email:", r.status, await r.text()), send(502, { error: "Couldn't send the email. Try again." });
+    return send(200, { ok: true });
+  }
   if (path === "/api/playground/session") {
     if (req.method !== "POST") return send(405, { error: "Use POST." });
     // A visitor whose agent is on their own Fly and Claude keeps their ID until they turn it off: a year, renewed on each visit.
