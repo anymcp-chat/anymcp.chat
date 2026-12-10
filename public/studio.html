@@ -276,6 +276,7 @@ addEventListener("anymcp:attach", (e) => {
 // while waiting, the visitor's own Fly and Claude, which skips the queue.
 const NOTE = "Free: your agent runs for an hour with our Claude (Opus), on a Sprite in our Fly.io account, then it and your photos are deleted. When all 20 free sessions are in use, you wait your turn here (leave the page and you lose your place), or skip the queue with your own Fly.io and Claude accounts.";
 const OWN = '<button type="button" class="go alt" id="own">Skip the queue: my own Fly and Claude</button>';
+const fromHome = (() => { try { const r = new URL(document.referrer); return r.origin === location.origin && r.pathname === "/"; } catch { return false; } })();
 let shown = null, waiting = false, qT = 0, auto = true; // auto: the first time it's off on this page, start (or queue) without a tap
 const stop = () => ((waiting = false), clearTimeout(qT));
 const own = () => (stop(), anymcp.enable(tok, "own"));
@@ -285,13 +286,13 @@ addEventListener("anymcp:out", () => {
   (shown = "out"), ($("try").innerHTML = "<p>You've used the $5 of free Claude.</p>" + MORE);
   $("more").onclick = async () => { await anymcp.disable(); own(); };
 });
-function queue() {
+function queue(quiet = false) { // quiet: the start without a tap leaves the chat as it was
   (waiting = true), (shown = "wait");
   $("try").innerHTML = '<p id="q" role="status">Finding you a place…</p><p>' + NOTE + "</p>";
   const tick = async () => {
     const r = await api("queue", { method: "POST" }).catch(() => null), d = r?.ok ? await r.json() : null;
     if (!waiting) return;
-    if (d?.go) return stop(), ($("q").textContent = "Starting your agent…"), anymcp.enable(tok);
+    if (d?.go) return stop(), ($("q").textContent = "Starting your agent…"), anymcp.enable(tok, undefined, quiet);
     $("q").textContent = !d ? "Couldn't reach the queue. Trying again…" : d.ahead ? `The free sessions are all in use. ${d.ahead} ${d.ahead === 1 ? "person is" : "people are"} ahead of you.` : "The free sessions are all in use. You're next.";
     if (d && !$("own")) $("q").insertAdjacentHTML("afterend", OWN), ($("own").onclick = own); // only once there is a queue
     qT = setTimeout(tick, 5000);
@@ -313,11 +314,11 @@ addEventListener("anymcp:status", (e) => {
   const on = e.detail.on || (e.detail.setup && e.detail.setup !== "error"), view = on ? "on" : waiting ? "wait" : "off";
   if (view === shown || (on && shown === "out")) return; // "out": the free agent is still on, but spent
   if (on) stop();
-  if (view === "off" && auto && !e.detail.setup) return (auto = false), queue(); // later (turned off, the hour over): a tap
+  if (view === "off" && auto && !e.detail.setup) return (auto = false), queue(!fromHome); // later (turned off, the hour over): a tap. The chat opens by itself only from the landing page
   auto = false;
   shown = view;
   $("try").innerHTML = on ? '<p>Attach a photo in the chat (or ask your agent to paint one), then ask it: “Make a four-panel grid”, “Comic book, with a POW”, “Louder colours”.</p>' : art ? "<p>This session has ended.</p>" + MORE : '<button type="button" class="go" id="on">Start free</button><p>' + NOTE + "</p>"; // after a free session: only their own accounts
-  if (!on) art ? ($("more").onclick = own) : ($("on").onclick = queue);
+  if (!on) art ? ($("more").onclick = own) : ($("on").onclick = () => queue());
 });
 (async () => {
   await session();

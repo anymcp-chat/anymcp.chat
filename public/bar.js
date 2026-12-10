@@ -1391,7 +1391,7 @@
   }
   // again: "fly" or "claude" to sign in there again (maybe another account) instead of reusing the saved one;
   // "ak" for the app's setup provider, the default when the app declares one ("" = our own Fly and Claude).
-  async function enable(t, again = !hosted && setupName ? "ak" : "", retry = false) {
+  async function enable(t, again = !hosted && setupName ? "ak" : "", retry = false) { // retry: also the host's quiet start, leaving the panel as it was
     clearTimeout(offerT);
     (offerT = 0), (offerErr = "");
     mcpToken = t;
@@ -1942,7 +1942,7 @@
   if (parseFloat(html.marginRight) > 0) host.style.setProperty("--ak-aside", html.marginRight);
   on(window, "pagehide", () => {
     try {
-      expanded ? sessionStorage.setItem(KEY("open"), "1") : sessionStorage.removeItem(KEY("open"));
+      expanded ? localStorage.setItem(KEY("open"), "1") : localStorage.removeItem(KEY("open")); // the next visit opens it as it was left
     } catch {}
   });
   on(document, "visibilitychange", () => !document.hidden && expanded && agent && !busy && loadConversation());
@@ -1952,7 +1952,7 @@
   new IntersectionObserver(([e]) => (seen = e.isIntersecting)).observe(document.documentElement);
   if (!DEMO) refresh().then(() => {
     try {
-      if (sessionStorage.getItem(KEY("open")) === "1") expand();
+      if (localStorage.getItem(KEY("open")) === "1") expand();
     } catch {}
   });
 })();
