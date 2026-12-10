@@ -48,7 +48,7 @@ body:not(.scripted) canvas{width:min(100%,560px,calc(100vh - 300px));min-width:m
 </head>
 <body>
 <script type="module">
-import { render, grey, MS, frameStyles } from "/runtime/canvas.mjs";
+import { render, grey, frameMs, frameStyles } from "/runtime/canvas.mjs";
 // /demo frames itself. /demo?frame: the Pop Art Studio on a scripted run, its real steps (the agent's tools) on a sample photo;
 // /demo?frame=live: now /studio, the live studio.
 const mode = new URLSearchParams(location.search).get("frame");
@@ -99,7 +99,7 @@ cv.oncontextmenu = (e) => e.preventDefault(); // no "Save image as" on the print
     const fs = matchMedia("(prefers-reduced-motion: reduce)").matches ? [style] : frameStyles(style), frames = fs.map((st) => new ImageData(render([photo], st, S), S)); // motion: a loop, as the studio draws it
     let i = 0;
     g.putImageData(frames[0], 0, 0);
-    if (frames.length > 1) timer = setInterval(() => g.putImageData(frames[++i % frames.length], 0, 0), MS[style.motion]);
+    if (frames.length > 1) timer = setInterval(() => g.putImageData(frames[++i % frames.length], 0, 0), frameMs(style));
     cv.classList.add("new"), setTimeout(() => cv.classList.remove("new"), 1500);
   };
   paint();

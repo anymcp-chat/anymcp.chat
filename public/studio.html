@@ -59,7 +59,7 @@ button.go:disabled{opacity:.5;cursor:default}
 <div id="mine" hidden><b>Your links</b><ul></ul></div>
 </main>
 <script type="module">
-import { STYLE, render, grey, MS, frameStyles, mark } from "/runtime/canvas.mjs";
+import { STYLE, render, grey, frameMs, frameStyles, mark } from "/runtime/canvas.mjs";
 // The live studio: the playground app (tenant "playground"), with an agent of the visitor's own on our Sprites, on our Claude (or their own Fly and Claude).
 const $ = (id) => document.getElementById(id), cv = $("c"), g = cv.getContext("2d"), S = cv.width;
 cv.oncontextmenu = (e) => e.preventDefault(); // no "Save image as" on the print: Save adds the mark
@@ -90,8 +90,8 @@ async function draw() {
   const shots = frames.map((f) => (paint(f), mark(g), g.getImageData(0, 0, S, S).data)); // with the caption, stickers and our mark (only the saved GIF has it)
   let i = 0;
   paint(frames[0]); // the shots left the mark on the page
-  timer = setInterval(() => paint(frames[++i % frames.length]), MS[art.style.motion]);
-  const bytes = await gif(shots, S, MS[art.style.motion], () => my !== gen);
+  timer = setInterval(() => paint(frames[++i % frames.length]), frameMs(art.style));
+  const bytes = await gif(shots, S, frameMs(art.style), () => my !== gen);
   if (bytes) (making = false), (anim = new File([bytes], "pop-art-anymcp.gif", { type: "image/gif" }));
 }
 // A looping GIF, no library: one palette for all the frames (the 256 commonest colours, 15-bit buckets, and the nearest
@@ -233,7 +233,7 @@ $("share").onclick = async () => {
     let moving = null, marked = null;
     if (frames.length > 1 && (making || anim)) {
       const c = Object.assign(document.createElement("canvas"), { width: 720, height: 720 }), x = c.getContext("2d", { willReadFrequently: true });
-      const loop = async (m) => gif(frames.map((f) => (paint(f), m && mark(g), x.drawImage(cv, 0, 0, 720, 720), x.getImageData(0, 0, 720, 720).data)), 720, MS[art.style.motion], () => false);
+      const loop = async (m) => gif(frames.map((f) => (paint(f), m && mark(g), x.drawImage(cv, 0, 0, 720, 720), x.getImageData(0, 0, 720, 720).data)), 720, frameMs(art.style), () => false);
       const bytes = await loop(false), withMark = await loop(true);
       if (bytes.length < 9e5) moving = b64(bytes); // a busier one stays a still: a row holds about 2 MB
       if (moving && withMark.length < 9e5) marked = b64(withMark);
