@@ -19,7 +19,7 @@ export function grey(px, n) {
 // [{color, poly: [[x, y], …]} or {color, ellipse: [cx, cy, rx, ry]}] in the panel's 0-1 coordinates (later ones on top), and
 // panels: 4 × {paper, colors: [one per patch]} for a 2×2 grid, each panel recoloured. keep: a polygon around the subject, no
 // dots outside it (the background goes), and border: {color, width}: a sticker border around it (width a fraction of the
-// panel); a patch with clean: true wipes the dots under it. (caption: drawn by the page.) photo: which photo the print is
+// panel); a patch with clean: true wipes the dots under it, and opacity (0.1-1, default 1) lets what's under it show through. (caption: drawn by the page.) photo: which photo the print is
 // of. pieces: a collage instead, cut-outs over the paper and the patches, later ones on top: [{photo, crop, keep, border,
 // patches, contrast, brightness, at: [x, y] (its centre), size (its side, of the canvas'), angle (degrees)}].
 export const STYLE = { crop: [0, 0, 1], contrast: 1.3, brightness: 0, dots: 72, ink: "#16141f", paper: "#ffd23f", patches: [] };
@@ -34,8 +34,8 @@ export function popart(lum, lw, lh, style, size) {
     const fx = Math.min(lw - 1.001, Math.max(0, ox + x * sc - 0.5)), fy = Math.min(lh - 1.001, Math.max(0, oy + y * sc - 0.5)), i = fx | 0, j = fy | 0, u = fx - i, v = fy - j, k = j * lw + i;
     return (lum[k] * (1 - u) * (1 - v) + lum[k + 1] * u * (1 - v) + lum[k + lw] * (1 - u) * v + lum[k + lw + 1] * u * v) / 255;
   };
-  // the patches, and the keep shape, scanline-filled into an index per pixel (0 = paper)
-  const fill = (pts, buf, k) => {
+  // the patches, and the keep shape, scanline-filled (set(i) for each pixel inside)
+  const fill = (pts, set) => {
     for (let y = 0; y < ps; y++) {
       const yc = (y + 0.5) / ps, xs = [];
       for (let a = 0; a < pts.length; a++) {
@@ -43,16 +43,14 @@ export function popart(lum, lw, lh, style, size) {
         if ((y1 <= yc) !== (y2 <= yc)) xs.push((x1 + ((yc - y1) / (y2 - y1)) * (x2 - x1)) * ps);
       }
       xs.sort((a, b) => a - b);
-      for (let m = 0; m + 1 < xs.length; m += 2) for (let x = Math.max(0, Math.round(xs[m])); x < Math.min(ps, Math.round(xs[m + 1])); x++) buf[y * ps + x] = k;
+      for (let m = 0; m + 1 < xs.length; m += 2) for (let x = Math.max(0, Math.round(xs[m])); x < Math.min(ps, Math.round(xs[m + 1])); x++) set(y * ps + x);
     }
   };
   const idx = new Uint8Array(ps * ps), patches = (s.patches ?? []).slice(0, 64); // 16 in a style; a painted photo's shapes, up to 64
-  patches.forEach((p, k) => {
-    const pts = p.ellipse ? Array.from({ length: 48 }, (_, t) => [p.ellipse[0] + p.ellipse[2] * Math.cos((t * Math.PI) / 24), p.ellipse[1] + p.ellipse[3] * Math.sin((t * Math.PI) / 24)]) : p.poly ?? [];
-    if (pts.length >= 3) fill(pts, idx, k + 1);
-  });
+  const shapes = patches.map((p) => (p.ellipse ? Array.from({ length: 48 }, (_, t) => [p.ellipse[0] + p.ellipse[2] * Math.cos((t * Math.PI) / 24), p.ellipse[1] + p.ellipse[3] * Math.sin((t * Math.PI) / 24)]) : p.poly ?? []));
+  shapes.forEach((pts, k) => pts.length >= 3 && fill(pts, (i) => (idx[i] = k + 1))); // the top patch per pixel (0 = paper), for clean
   const keep = s.keep?.length >= 3 ? new Uint8Array(ps * ps) : null;
-  if (keep) fill(s.keep, keep, 1);
+  if (keep) fill(s.keep, (i) => (keep[i] = 1));
   // the sticker border: outside keep, within its width of the outline, over the paper and patches
   const bw = keep && s.border?.width > 0 ? s.border.width * ps : 0, band = bw ? new Uint8Array(ps * ps) : null;
   if (bw) {
@@ -73,9 +71,15 @@ export function popart(lum, lw, lh, style, size) {
   }
   const out = new Uint8ClampedArray(size * size * 4), INKC = rgb(s.ink, INK), BC = rgb(s.border?.color, [255, 255, 255]);
   (panels ?? [{}]).forEach((pn, n) => {
-    const cols = [rgb(pn.paper ?? s.paper, PAPER), ...patches.map((p, k) => rgb(pn.colors?.[k] ?? p.color, PAPER))], X = (n % 2) * ps, Y = (n >> 1) * ps;
+    const X = (n % 2) * ps, Y = (n >> 1) * ps, P = rgb(pn.paper ?? s.paper, PAPER), col = new Float32Array(ps * ps * 3);
+    for (let i = 0; i < ps * ps; i++) col.set(P, i * 3);
+    shapes.forEach((pts, k) => { // each patch laid over what's there, mixed by its opacity
+      if (pts.length < 3) return;
+      const c = rgb(pn.colors?.[k] ?? patches[k].color, PAPER), al = Math.min(1, Math.max(0, patches[k].opacity ?? 1));
+      fill(pts, (i) => { for (let j = 0; j < 3; j++) col[i * 3 + j] += (c[j] - col[i * 3 + j]) * al; });
+    });
     for (let y = 0; y < ps; y++) for (let x = 0; x < ps; x++) {
-      const i = y * ps + x, a = ink[i], b = band?.[i] ? BC : cols[idx[i]], o = ((Y + y) * size + X + x) * 4;
+      const i = y * ps + x, a = ink[i], b = band?.[i] ? BC : col.subarray(i * 3, i * 3 + 3), o = ((Y + y) * size + X + x) * 4;
       out[o] = b[0] + (INKC[0] - b[0]) * a, out[o + 1] = b[1] + (INKC[1] - b[1]) * a, out[o + 2] = b[2] + (INKC[2] - b[2]) * a;
       out[o + 3] = !s.cut || !keep || keep[i] || band?.[i] ? 255 : a * 255; // a cut-out: clear round it, but its edge dots whole
     }
