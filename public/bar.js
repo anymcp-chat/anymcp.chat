@@ -1432,6 +1432,7 @@
     try {
       ({ flow } = await svc("/api/confirm", { ok }));
     } catch (e) {
+      if (!ok) return void (note(`Couldn't cancel: ${e.message}`, true), render()); // refresh() would hide it under the setup that carries on
       flow = { ...flow, step: "error", error: e.message };
     }
     await refresh();
