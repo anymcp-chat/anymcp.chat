@@ -1011,9 +1011,10 @@
     }
     if (b.dataset.retry === "yes" || b.dataset.retry === "keep") return void confirmAk(b.dataset.retry === "yes", b);
     if (b.hasAttribute("data-retry")) return void enable(mcpToken, b.dataset.retry);
-    // Unreachable: restart its process through the service (the chat stays), then load the chat again.
+    // Unreachable: restart its process through the service (the chat stays), then load the chat again: once (it passed its health
+    // check), and redrawn so the button comes back if it still fails (the same error leaves the list's key as it was).
     if (b.hasAttribute("data-wake"))
-      return void ((b.disabled = true), (b.textContent = "Restarting\u2026"), svc("/api/agent", { action: "restart" }).then(() => ((convFails = 0), loadConversation()), (err) => ((b.disabled = false), (b.textContent = "Restart my agent"), note(err.message, true))));
+      return void ((b.disabled = true), (b.textContent = "Restarting\u2026"), svc("/api/agent", { action: "restart" }).then(async () => ((convFails = 2), (listKey = ""), await loadConversation(), connErr && note("Your agent restarted and is running, but this browser still can't reach it.", true)), (err) => ((b.disabled = false), (b.textContent = "Restart my agent"), note(err.message, true))));
     if (b.hasAttribute("data-renew")) return void submitCode({ renew: true });
     if (b.dataset.offer) return void offerAct(b.dataset.offer);
     const t = (b.dataset.send || b.textContent || "").trim();
@@ -1474,7 +1475,8 @@
       // A network error (Safari's "Load failed"): back from the background, the phone's network comes back a moment later.
       const net = e instanceof TypeError;
       if (net && ++convFails < 3) return void (convT = setTimeout(loadConversation, 1500 * convFails));
-      connErr = `Couldn't reach your agent: ${e.message}`;
+      // Still a network error: the agent's host (*.sprites.app) is blocked here (a VPN, school or work filter, a content blocker).
+      connErr = `Couldn't reach your agent: ${e.message}${net ? `. If this keeps happening, this network or browser may block ${new URL(agent.url).host}: try another network, or turn off a VPN or content blocker.` : ""}`;
       if (job.resync || net) convT = setTimeout(loadConversation, 5000); // a dropped turn or no network: keep checking, so it clears itself
     }
     loaded = true;
