@@ -95,7 +95,7 @@ async function draw() {
   if (bytes) (making = false), (anim = new File([bytes], "pop-art-anymcp.gif", { type: "image/gif" }));
 }
 // A looping GIF, no library: one palette for all the frames (the 256 commonest colours, 15-bit buckets, and the nearest
-// of them for the rest; a print is a few flat colours), each frame LZW-coded. Yields between frames; null if stale().
+// of them for the rest; a print is a few flat colours), each frame (the box that changed) LZW-coded. Yields between frames; null if stale().
 async function gif(frames, W, ms, stale) {
   const n = new Uint32Array(32768), sum = new Float64Array(32768 * 3), key = (d, i) => ((d[i] >> 3) << 10) | ((d[i + 1] >> 3) << 5) | (d[i + 2] >> 3);
   for (const d of frames) for (let i = 0; i < d.length; i += 4) { const k = key(d, i); n[k]++, (sum[k * 3] += d[i]), (sum[k * 3 + 1] += d[i + 1]), (sum[k * 3 + 2] += d[i + 2]); }
@@ -113,17 +113,27 @@ async function gif(frames, W, ms, stale) {
   ascii("GIF89a"), u16(W), u16(W), put(0xf7, 0, 0);
   for (let j = 0; j < 256; j++) put(...(pal[j] ?? [0, 0, 0]));
   put(0x21, 0xff, 11), ascii("NETSCAPE2.0"), put(3, 1, 0, 0, 0); // loop for ever
+  let last = null;
   for (const d of frames) {
     await new Promise((r) => setTimeout(r));
     if (stale()) return null;
-    put(0x21, 0xf9, 4, 0), u16(Math.round(ms / 10)), put(0, 0, 0x2c), u16(0), u16(0), u16(W), u16(W), put(0, 8);
+    // After the first, a frame is only the box that changed, drawn over the one before (disposal 1): a sticker spinning on a still print is small.
+    const ix = new Uint8Array(W * W);
+    for (let p = 0; p < W * W; p++) ix[p] = map[key(d, p * 4)];
+    let [x0, y0, x1, y1] = last ? [W, W, -1, -1] : [0, 0, W - 1, W - 1];
+    if (last) for (let p = 0; p < W * W; p++) if (ix[p] !== last[p]) { const x = p % W, y = (p / W) | 0; x < x0 && (x0 = x), x > x1 && (x1 = x), y < y0 && (y0 = y), y > y1 && (y1 = y); }
+    if (x1 < 0) x0 = y0 = x1 = y1 = 0; // no change: one pixel, for the delay
+    const w = x1 - x0 + 1, h = y1 - y0 + 1, px = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) px.set(ix.subarray((y0 + y) * W + x0, (y0 + y) * W + x0 + w), y * w);
+    last = ix;
+    put(0x21, 0xf9, 4, 4), u16(Math.round(ms / 10)), put(0, 0, 0x2c), u16(x0), u16(y0), u16(w), u16(h), put(0, 8);
     // LZW, 8-bit codes: a clear code (256) to start and whenever the table fills, in sub-blocks of up to 255 bytes.
     const dict = new Map(), bytes = [];
-    let size = 9, next = 258, acc = 0, bits = 0, prev = map[key(d, 0)];
+    let size = 9, next = 258, acc = 0, bits = 0, prev = px[0];
     const emit = (c) => { acc |= c << bits, (bits += size); while (bits >= 8) bytes.push(acc & 255), (acc >>>= 8), (bits -= 8); };
     emit(256);
-    for (let p = 1; p < W * W; p++) {
-      const k = map[key(d, p * 4)], c = dict.get((prev << 8) | k);
+    for (let p = 1; p < w * h; p++) {
+      const k = px[p], c = dict.get((prev << 8) | k);
       if (c !== undefined) { prev = c; continue; }
       emit(prev);
       if (next >= 4096) emit(256), dict.clear(), (size = 9), (next = 258);
@@ -230,15 +240,18 @@ $("share").onclick = async () => {
   try {
     const jpeg = b64(new Uint8Array(await (await blob("image/jpeg", 0.88)).arrayBuffer()));
     // A moving print also goes as a looping GIF (720 px, no mark, as the page shows it); the JPEG stays for link previews and Save.
-    // And a copy with our mark, for the sharer's Save on that page.
+    // And a copy with our mark, for the sharer's Save on that page. A row holds about 2 MB: a busier loop (24 keyframed frames) goes smaller.
     let moving = null, marked = null;
-    if (frames.length > 1 && (making || anim)) {
-      const c = Object.assign(document.createElement("canvas"), { width: 720, height: 720 }), x = c.getContext("2d", { willReadFrequently: true });
-      const loop = async (m) => gif(frames.map((f) => (paint(f), m && mark(g), x.drawImage(cv, 0, 0, 720, 720), x.getImageData(0, 0, 720, 720).data)), 720, frameMs(art.style), () => false);
-      const bytes = await loop(false), withMark = await loop(true);
-      if (bytes.length < 9e5) moving = b64(bytes); // a busier one stays a still: a row holds about 2 MB
-      if (moving && withMark.length < 9e5) marked = b64(withMark);
+    if (frames.length > 1 && (making || anim)) for (const px of [720, 540, 400]) {
+      const c = Object.assign(document.createElement("canvas"), { width: px, height: px }), x = c.getContext("2d", { willReadFrequently: true });
+      const loop = async (m) => gif(frames.map((f) => (paint(f), m && mark(g), x.drawImage(cv, 0, 0, px, px), x.getImageData(0, 0, px, px).data)), px, frameMs(art.style), () => false);
+      const bytes = await loop(false);
+      if (bytes.length >= 9e5) continue;
+      const withMark = await loop(true);
+      (moving = b64(bytes)), withMark.length < 9e5 && (marked = b64(withMark));
+      break;
     }
+    paint(frames[0]); // the loops left the last frame (and the mark) on the page
     const r = await api("share", { method: "POST", body: JSON.stringify({ jpeg, gif: moving, marked }) }), d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d.error || "Couldn't make a link.");
     localStorage.setItem(PIECES, JSON.stringify([{ id: d.id, key: d.key, at: Date.now() }, ...mine()]));
