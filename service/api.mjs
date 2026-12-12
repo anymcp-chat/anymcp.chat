@@ -1166,7 +1166,7 @@ async function handle(req, env, cors, waitUntil) {
   if (req.method === "POST" && path === "/api/enable") {
     // fly: sign in to Fly again (maybe another account). claude: sign in to Claude again instead of reusing the connector.
     // ak: use the user's setup at the app's setup provider (their Claude, maybe their Fly) instead of signing in.
-    const { mcpToken: given, fly: newFly, claude: newClaude, ak, own } = await body(req);
+    const { mcpToken: given, fly: newFly, claude: newClaude, ak, own, email: flyEmail } = await body(req);
     if (ak && !t.setup) return send(400, { error: "This app has no setup provider." }, cors);
     const update = !!ak && agent?.source === "ak"; // switch the Claude of an agent the provider set up
     const reconnect = !!newFly && !ak && !!agent && agent.source !== "ak"; // Fly stopped accepting the agent's own sign-in
@@ -1201,8 +1201,12 @@ async function handle(req, env, cors, waitUntil) {
         await put(env, "flows", k, flow);
         return send(200, { flow: flowView(flow) }, cors);
       }
+      // A playground visitor's email is made up (pg-…@playground.anymcp.chat) and Fly's sign-in takes only its own user's: they give theirs.
+      const mail = [flyEmail, running?.email, agent?.email].map((e) => String(e ?? "").trim()).find((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) && !e.endsWith("@playground.anymcp.chat")); // a retry keeps the one they gave
+      const email = tenant !== PG ? claims.email : mail;
+      if (!email) return send(400, { error: "Enter the email of your Fly.io account." }, cors);
       if (reconnect) {
-        const flow = to({ tenant, sub: claims.sub, email: claims.email, sprite: agent.sprite, reconnect }, "starting", "getting a Fly code");
+        const flow = to({ tenant, sub: claims.sub, email, sprite: agent.sprite, reconnect }, "starting", "getting a Fly code");
         await put(env, "flows", k, flow);
         return send(200, { flow: flowView(flow) }, cors);
       }
@@ -1225,7 +1229,7 @@ async function handle(req, env, cors, waitUntil) {
         return send(200, { flow: flowView(flow) }, cors);
       }
       if (fly) await sprites(fly).remove(running.sprite).catch(() => {}); // leaving that Fly account: don't leave its Sprite behind
-      const flow = to({ tenant, sub: claims.sub, email: claims.email, mcpToken, newClaude: !!newClaude, sprite: spriteName(tenant) }, "starting", "getting a Fly code");
+      const flow = to({ tenant, sub: claims.sub, email, mcpToken, newClaude: !!newClaude, sprite: spriteName(tenant) }, "starting", "getting a Fly code");
       await put(env, "flows", k, flow);
       return send(200, { flow: flowView(flow) }, cors);
     } finally {

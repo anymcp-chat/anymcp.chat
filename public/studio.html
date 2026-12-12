@@ -35,7 +35,7 @@ button.go:focus-visible{outline:2px solid #3d93ff;outline-offset:3px}
 button.go:disabled{opacity:.5;cursor:default}
 .note{font-size:14px;margin-top:16px}
 #link{font-size:14px;margin:12px 0 0;word-break:break-all}#link a{color:inherit}
-#mailme{font-size:14px;margin:8px 0 0;display:flex;flex-wrap:wrap;gap:8px;align-items:center}#mailme label{width:100%}#mailme input{flex:1;min-width:0;font:inherit;font-size:16px;padding:8px 10px;border:1px solid #e7e5e1;border-radius:8px}#mailme [role=status]{width:100%}
+#mailme,#flymail{font-size:14px;margin:8px 0 0;display:flex;flex-wrap:wrap;gap:8px;align-items:center}#mailme label,#flymail label{width:100%}#mailme input,#flymail input{flex:1;min-width:0;font:inherit;font-size:16px;padding:8px 10px;border:1px solid #e7e5e1;border-radius:8px}#mailme [role=status]{width:100%}
 #mine{font-size:14px;margin-top:16px}#mine ul{list-style:none;padding:0;margin:6px 0 0}#mine li{display:flex;align-items:center;gap:12px;flex-wrap:wrap}#mine a{color:inherit}
 #mine button{font:inherit;font-size:14px;color:#b3261e;background:none;border:0;padding:10px 4px;cursor:pointer;min-height:44px}
 </style>
@@ -308,7 +308,13 @@ const OWN = '<button type="button" class="go alt" id="own">Skip the queue: my ow
 const fromHome = (() => { try { const r = new URL(document.referrer); return r.origin === location.origin && r.pathname === "/"; } catch { return false; } })();
 let shown = null, waiting = false, qT = 0, auto = true; // auto: the first time it's off on this page, start (or queue) without a tap
 const stop = () => ((waiting = false), clearTimeout(qT));
-const own = () => (stop(), anymcp.enable(tok, "own"));
+// Fly's sign-in needs the visitor's own email (theirs here is a made-up one), so ask for it first.
+const own = () => {
+  stop(), (shown = "own");
+  $("try").innerHTML = '<form id="flymail"><label for="flye">Your Fly.io account\'s email (new to Fly? the one to sign up with)</label><input id="flye" type="email" autocomplete="email" required placeholder="you@example.com"><button type="submit" class="go">Continue</button></form>';
+  $("flye").focus();
+  $("flymail").onsubmit = (e) => (e.preventDefault(), anymcp.enable(tok, { own: true, email: $("flye").value.trim() }));
+};
 // Past the free session ($5 spent, or the hour over): the same setup on the visitor's own accounts, and the print carries over (SNAP).
 const MORE = '<button type="button" class="go" id="more">Keep going with my own Fly and Claude</button><p>No $5 or one-hour limit: your agent runs on your own Fly.io and Claude accounts, which you pay for. Your print comes with you.</p>';
 addEventListener("anymcp:out", () => {
@@ -341,7 +347,7 @@ addEventListener("anymcp:status", (e) => {
   wasOn = !!e.detail.on;
   if ((e.detail.url ?? null) !== sprite) (sprite = e.detail.url ?? null), load();
   const on = e.detail.on || (e.detail.setup && e.detail.setup !== "error"), view = on ? "on" : waiting ? "wait" : "off";
-  if (view === shown || (on && shown === "out")) return; // "out": the free agent is still on, but spent
+  if (view === shown || (on && shown === "out") || (view === "off" && shown === "own")) return; // "own": asking for their Fly email // "out": the free agent is still on, but spent
   if (on) stop();
   if (view === "off" && auto && !e.detail.setup) return (auto = false), queue(!fromHome); // later (turned off, the hour over): a tap. The chat opens by itself only from the landing page
   auto = false;

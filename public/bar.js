@@ -1398,7 +1398,7 @@
     mcpToken = t;
     agent = null;
     try {
-      ({ flow } = await svc("/api/enable", { mcpToken, ...(again && { [again]: true }) }));
+      ({ flow } = await svc("/api/enable", { mcpToken, ...(again && (typeof again === "object" ? again : { [again]: true })) })); // again: "fly", "claude", "ak", "own", or e.g. { own: true, email }
       if (flow?.step === "ak" && inPage(flow.akUrl)) {
         // The tap on Turn on inside the provider's own page is the consent, and the code never leaves the page:
         // no tab and no "Turn on with …?" question. setup() resolves once the provider has made the handoff.
