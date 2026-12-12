@@ -34,9 +34,8 @@ async function route() { // fail closed: never the cloud IP for a home-connectio
   routed = Date.now();
 }
 const alive = () => fetch(`${CDP}/json/version`, { signal: AbortSignal.timeout(1000) }).then((r) => r.ok, () => false);
-let up = null;
-const chrome = () => (up ??= (async () => {
-  if (await alive()) return;
+let up = null; // a launch in progress, shared by parallel calls; checked again each call, as Chromium can die between them (the idle stop, a crash)
+const chrome = async () => (await alive()) || (up ??= (async () => {
   const dir = fs.readdirSync(path.join(BR, "ms")).find((d) => d.startsWith("chromium_headless_shell-"));
   const c = spawn(path.join(BR, "ms", dir, "chrome-headless-shell-linux64", "chrome-headless-shell"), ["--remote-debugging-port=9339", `--user-data-dir=${path.join(BR, "profile")}`, "--no-first-run",
     EGRESS ? "--proxy-server=socks5://127.0.0.1:1055" : "--host-resolver-rules=MAP linkedin.com ~NOTFOUND, MAP *.linkedin.com ~NOTFOUND", "about:blank"], { detached: true, stdio: "ignore" });
@@ -44,7 +43,7 @@ const chrome = () => (up ??= (async () => {
   fs.writeFileSync(path.join(BR, "pid"), String(c.pid)); // the runtime stops it after a long idle or when the Browser is turned off
   for (let i = 0; i < 50; i++) if (await alive()) return; else await new Promise((r) => setTimeout(r, 200));
   throw new Error("The browser didn't start.");
-})().catch((e) => ((up = null), Promise.reject(e))));
+})().finally(() => (up = null)));
 
 if (process.argv[2] === "login") { // stdin {email, password} or {code}; prints {state: "in" | "code" | "verify"}
   try {
