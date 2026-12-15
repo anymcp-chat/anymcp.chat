@@ -51,6 +51,7 @@ async function fetchConfig(host) {
     ...(c.messageNudge === true && { messageNudge: true }), // the app carries messages itself and wakes the agent for each (POST /api/notify, kind "message")
     ...(httpsUrl(c.messageWebhook) && new URL(c.messageWebhook).host === host && { messageWebhook: c.messageWebhook }), // told when a user has a message waiting
     ...(httpsUrl(c.messageGate) && new URL(c.messageGate).host === host && { messageGate: c.messageGate }), // asked before each message between two users
+    ...(c.telegram === true && { telegram: true }), // the app's manager bot hands each user's own bot to their agent (POST /api/telegram)
     // Extra tools and skills users may add (the limit): [{name, url, preinstalled, ownClient, scope} | {skill, name, preinstalled} | {custom: true}], or "*" for any.
     ...(c.tools?.allow === "*" ? { tools: "*" } : Array.isArray(c.tools?.allow) && { tools: c.tools.allow.slice(0, 30).map((e) =>
       e?.custom === true ? { custom: true } : httpsUrl(e?.skill) ? { skill: e.skill, name: str(e.name, 40) ?? "", ...(e.preinstalled === true && { preinstalled: true }) } : httpsUrl(e?.url) ? { name: str(e.name, 40) ?? "", url: e.url, ...(e.preinstalled === true && { preinstalled: true }), ...(e.ownClient === true && { ownClient: true }), ...(str(e.scope, 1000) && { scope: str(e.scope, 1000) }) } : null).filter(Boolean) }),
@@ -321,7 +322,7 @@ const download = (env) => RUNTIME.map((f) => `curl -fsSL ${shq(`${base(env)}/run
 // Swap in a newer runtime when one is published, unless a turn is running. With the tenant: also the app's tools limit
 // and the Sprite's own URL (the extra tools' sign-in comes back to it), read by the runtime on each turn.
 // due: where the runtime reports its next scheduled run (POST /api/due, with this agent's key).
-const toolsJson = (t, url, due) => `mkdir -p ~/anymcp && printf %s ${shq(b64(JSON.stringify({ allow: t.tools ?? [], self: url, budgets: t.budgets ?? {}, ...(t.browser && { browser: true }), ...(t.studio && { studio: true }), ...(t.schedules === false ? { schedules: false } : due && { due }) })))} | base64 -d > ~/anymcp/tools.json`;
+const toolsJson = (t, url, due) => `mkdir -p ~/anymcp && printf %s ${shq(b64(JSON.stringify({ allow: t.tools ?? [], self: url, budgets: t.budgets ?? {}, ...(t.browser && { browser: true }), ...(t.studio && { studio: true }), ...(t.schedules === false ? { schedules: false } : due && { due }), ...(due && { awake: due }) })))} | base64 -d > ~/anymcp/tools.json`;
 const autoUpdate = (env, t, agent, due) =>
   (t ? `${toolsJson(t, agent.url, due)} && ` : "") +
   `mkdir -p ~/anymcp/app/new && cd ~/anymcp/app && ${download(env).replaceAll("/app/", "/app/new/")} && ` +
@@ -377,6 +378,7 @@ async function act(env, k, agent, action, ended = false) {
     // The app's Claude connector is shared by its Sprites: it goes with the last one. Agent Keyboard's connection stays.
     if (agent.source !== "ak" && !agent.hosted && agent.connection && !(await s.list("anymcp-")).some((x) => isApps(agent.tenant, x.name) && x.name !== agent.sprite))
       await s.removeConnection(agent.connection).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
+    if (agent.telegram) await s.removeConnection(agent.telegram).catch(() => {});
     await put(env, "agents", k, null);
   } else throw Object.assign(new Error("unknown action"), { code: 400 });
 }
@@ -550,7 +552,7 @@ async function notify(req, env, t, tenant) {
   // A nudge with Act for me on: the user's own rules for their tools, and the app's confirm tools within agentAuto.
   const act = nudge && !!agent.actNudge;
   const auto = act ? (t.agentAuto === "*" ? t.confirm : (t.agentAuto ?? []).filter((x) => t.confirm.includes(x))) : agent.pushAuto && !nudge && !reply ? (t.pushAuto ?? []).filter((x) => t.confirm.includes(x)) : [];
-  const code = await deliver(env, agent, { from: new URL(c.iss).host, text: c.text, auto, ...(act && { act }), ...(nudge && { kind: "message" }) });
+  const code = await deliver(env, agent, { from: new URL(c.iss).host, text: c.text, auto, ...(act && { act }), ...(nudge && { kind: "message" }), ...(reply && { kind: "reply" }) });
   const a = await get(env, "agents", k);
   if (code === "200") {
     if (a) await put(env, "agents", k, { ...a, unread: (a.unread ?? 0) + 1 });
@@ -561,16 +563,70 @@ async function notify(req, env, t, tenant) {
   return send(200, code === "409" ? { skipped: "busy" } : { skipped: "unreachable", code }); // code: the runtime's HTTP status, "fly", "sprite", "runtime" or "busy" (inbox)
 }
 
+// ---- Telegram: POST /api/telegram?tenant=<id>, the app's manager bot hands over the user's own bot (push-key JWT: sub, token, owner) ----
+// The token goes into a Sprites connector only the user's Sprite may use (Telegram wants it in the path: /bot<token> as the
+// base URL), never onto the Sprite, where the agent's shell could read it. We set the bot's webhook to the Sprite's
+// POST /telegram with a fresh secret; the runtime gets { api: the connector's gateway URL, owner, bot, secret }. token: null disconnects.
+const TG = "https://api.telegram.org/bot";
+async function telegram(req, env, t, tenant) {
+  if (req.method !== "POST") return send(405, { error: "Use POST." });
+  if (!t.telegram || !t.pushJwksUrl) return send(404, { error: "This app has no telegram (and pushJwksUrl) in its anymcp.json." });
+  const c = await pushClaims(req, t);
+  if (!c) return send(401, { error: "unauthorized: sign a JWT with iss (your origin), aud, sub, token, owner and exp within 10 minutes" });
+  if (c.token !== null && !(typeof c.token === "string" && /^\d{4,15}:[\w-]{20,80}$/.test(c.token) && Number.isSafeInteger(c.owner)))
+    return send(400, { error: "token must be the bot's token (null disconnects) and owner the user's Telegram user id" });
+  await init(env.DB);
+  const k = `${tenant}:${c.sub}`;
+  if (await limited(env, `telegram:${k}`, 10)) return send(429, { error: "Up to 10 an hour per user." });
+  const agent = await get(env, "agents", k);
+  if (!agent?.sprite) return send(404, { error: "This user has no hosted agent." });
+  const s = sprites(await creds(agent));
+  let tg = null, conn = null;
+  if (c.token) {
+    const call = (m, b) => fetch(TG + c.token + "/" + m, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b ?? {}), signal: AbortSignal.timeout(10e3) }).then((r) => r.json()).catch(() => ({}));
+    const me = await call("getMe");
+    if (!me.ok) return send(400, { error: "Telegram didn't accept that token." });
+    const secret = hex(24);
+    conn = (await s.createConnection({ name: `telegram-${agent.sprite}-${hex(3)}`, base_api_url: TG + c.token, access_token: "unused", auth_method: "header", auth_header_prefix: "Bearer" })).id;
+    try {
+      await (agent.hosted ? s.setLabels(conn, [agent.sprite]) : s.setPolicy(conn, agent.sprite));
+      if (!(await call("setWebhook", { url: `${agent.url}/telegram`, secret_token: secret, allowed_updates: ["message", "callback_query"] })).ok) throw new Error("setWebhook failed");
+    } catch (e) {
+      await s.removeConnection(conn).catch(() => {});
+      console.error("telegram:", tenant, e.message);
+      return send(502, { error: "Couldn't connect the bot. Try again." });
+    }
+    tg = { api: `${agent.hosted ? "http://sprite.internal" : "https://api.sprites.dev"}/v1/gateway/custom_api/${conn}`, owner: c.owner, bot: me.result.username, secret };
+  }
+  const code = await deliver(env, agent, { kind: "telegram", telegram: tg, run: false }); // a disconnect: the runtime deletes the webhook through the old connector first
+  if (code !== "200") {
+    if (conn) await s.removeConnection(conn).catch(() => {});
+    console.error("telegram unreachable:", tenant, code);
+    return send(502, { error: "The user's agent isn't answering. Try again.", code });
+  }
+  if (!(await lock(env, k))) console.error("telegram: busy, an old connector stays:", k);
+  else {
+    try {
+      const a = await get(env, "agents", k);
+      if (a?.telegram && a.telegram !== conn) await s.removeConnection(a.telegram).catch(() => {});
+      if (a) await put(env, "agents", k, { ...a, telegram: conn });
+    } finally { await unlock(env, k); }
+  }
+  return send(200, tg ? { connected: true, bot: tg.bot } : { disconnected: true });
+}
+
 // ---- Scheduled runs: the runtime reports its next one (POST /api/due), the anymcp-tick Worker wakes what's due ----
 // The prompts and times stay on the Sprite; here only each agent's next time. Its key: an HMAC of its row key, so nothing to store.
 const dueKey = async (env, k) =>
   hex0(await crypto.subtle.sign("HMAC", await crypto.subtle.importKey("raw", new TextEncoder().encode(env.TICK_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]), new TextEncoder().encode(`due:${k}`)));
 const hex0 = (b) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
-async function due(req, env, tenant) {
+async function due(req, env, tenant, waitUntil) {
   if (req.method !== "POST") return send(405, { error: "Use POST." });
   const b = await body(req), k = `${tenant}:${b.sub}`;
   if (!env.TICK_SECRET || typeof b.sub !== "string" || typeof b.key !== "string" || b.key !== (await dueKey(env, k))) return send(401, { error: "unauthorized" });
   await init(env.DB);
+  // awake: a turn started on the Sprite (a Telegram message): keep it up until the turn ends, as the bar's awake does.
+  if (b.awake === true) { const agent = await get(env, "agents", k); if (agent?.sprite) waitUntil?.((async () => sprites(await creds(agent)).detach(agent.sprite, WATCH))().catch((e) => console.error("awake:", e.message))); return send(200, { ok: true }); }
   if (!Number.isFinite(b.at)) await env.DB.prepare("DELETE FROM due WHERE key = ?").bind(k).run();
   else await env.DB.prepare("INSERT INTO due (key, at) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET at = excluded.at").bind(k, Math.max(b.at, now())).run();
   return send(200, { ok: true });
@@ -1084,7 +1140,8 @@ async function handle(req, env, cors, waitUntil) {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
   if (u.pathname === "/api/notify") return notify(req, env, t, tenant);
   if (u.pathname === "/api/hosted") return hostedApi(req, env, t, tenant);
-  if (u.pathname === "/api/due") return due(req, env, tenant);
+  if (u.pathname === "/api/due") return due(req, env, tenant, waitUntil);
+  if (u.pathname === "/api/telegram") return telegram(req, env, t, tenant);
   if (u.pathname === "/api/agent-message") return agentMessage(req, env, t, tenant);
   if (u.pathname === "/api/agent-message/reachable") return reachable(req, env, t, tenant);
   if (u.pathname === "/api/agent-message/user") return userApi(req, env, t, tenant);

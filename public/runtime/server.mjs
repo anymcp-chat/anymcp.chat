@@ -670,7 +670,8 @@ async function turn(text, images, send, push) {
 // The running turn, kept so a reloaded page can re-attach (GET /stream) and replay what it missed.
 let job = null, cancelled = false; // job: { frames, subs: Set<res>, done }
 const frame = (res, f) => res.writableEnded || res.write(`data: ${JSON.stringify(f)}\n\n`);
-function attach(res) {
+function attach(res, push) { // push: the service's /push curl, held open to keep the Sprite awake (not a viewer)
+  res.push = push;
   res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
   for (const f of job.frames) frame(res, f);
   if (job.done) return res.end();
@@ -678,8 +679,9 @@ function attach(res) {
   const ping = setInterval(() => res.writableEnded || res.write(": ping\n\n"), 15_000);
   res.on("close", () => (clearInterval(ping), job?.subs.delete(res)));
 }
-async function startJob(text, images, push) {
+async function startJob(text, images, push, tg) {
   const j = (job = { frames: [], subs: new Set(), done: false, at: Date.now() });
+  if (tg) awake();
   if (state.schedules?.length) reportDue(); // again each turn: a report that failed when the schedule was made would leave it never woken
   cancelled = false;
   const send = (f) => (j.frames.push(f), j.subs.forEach((r) => frame(r, f)));
@@ -689,28 +691,31 @@ async function startJob(text, images, push) {
   state.history.push({ role: "assistant", text: out.reply ?? "", tools: out.tools, error: out.error, ...(auto.length && { auto }), ...(out.sent && { sent: out.sent }), ...(out.submit && { submit: out.submit }), ts: Date.now() });
   save();
   j.done = true;
+  const watched = [...j.subs].some((r) => !r.push), ask = state.history.at(-2)?.role === "user" ? state.history.at(-2).text : "";
   send(out.error ? { type: "error", error: out.error, ...(out.out && { out: true }) } : { type: "done", text: out.reply, ...(out.submit && { submit: out.submit }) });
   j.subs.forEach((r) => r.end());
+  if (tg) await tgReply(out);
+  else notifyTg(out, push, ask, watched);
   // The turn finishes (and lands in history) even if every page went away.
   next();
 }
 // Messages that arrived meanwhile (the user's, queued from the bar, and agents') run next, one at a time, tab or not.
 function next() {
   const m = state.pending?.shift();
-  if (m) save(), m.kind === "user" ? userTurn(m.text, m.images, m.id) : m.kind === "schedule" ? scheduledTurn(m.id) : agentTurn(m);
+  if (m) save(), m.kind === "user" ? userTurn(m.text, m.images, m.id, m.tg) : m.kind === "schedule" ? scheduledTurn(m.id) : agentTurn(m);
 }
-function userTurn(text, images, id) {
-  addUser(text, images, id);
-  startJob(seen(text), images).catch((e) => console.error("turn:", e));
+function userTurn(text, images, id, tg) {
+  addUser(text, images, id, tg);
+  startJob(seen(text), images, undefined, tg).catch((e) => console.error("turn:", e));
 }
-function addUser(text, images, id) {
+function addUser(text, images, id, tg) {
   const thumbs = images.filter((i) => i.type.startsWith("image/")).map((i) => {
     const name = `${crypto.randomUUID()}.${i.type.slice(6).replace("jpeg", "jpg")}`;
     fs.writeFileSync(path.join(PHOTOS, name), Buffer.from(i.data, "base64"));
     return `/photos/${name}`;
   });
   const n = thumbs.length;
-  state.history.push({ role: "user", text, ...(n ? { photos: n, thumbs } : {}), ...(images.length > n ? { files: images.length - n } : {}), ...(id ? { id } : {}), ts: Date.now() });
+  state.history.push({ role: "user", text, ...(tg && { from: "You, on Telegram" }), ...(n ? { photos: n, thumbs } : {}), ...(images.length > n ? { files: images.length - n } : {}), ...(id ? { id } : {}), ts: Date.now() });
   save();
 }
 const busy = () => !!job && !job.done;
@@ -743,7 +748,60 @@ function agentMessage(m, res) {
   save();
   if (!m.run || busy()) return json(res, 202, { ok: true });
   agentTurn(msg);
-  return attach(res);
+  return attach(res, true);
+}
+
+// ---- Telegram: the user's own bot (POST /api/telegram on the service, then /push here with kind "telegram") ----
+// state.telegram: { api (its Sprites connector, which holds the token), owner (their Telegram id), bot, secret (the
+// webhook's), chat (set by /start), seen (recent update ids: Telegram resends one it got no 200 for) }.
+// Only the owner's private chat counts; their words are theirs, as typed in the bar (a Yes counts). service/tla/TelegramSend.tla.
+const tg = (method, body = {}) => fetch(`${state.telegram.api}/${method}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(15e3) })
+  .then((r) => r.json()).catch((e) => ({ ok: false, description: e.message }));
+const say = (text, extra) => state.telegram?.chat && tg("sendMessage", { chat_id: state.telegram.chat, text: text.slice(0, 4096) || "(no reply)", ...extra })
+  .then((r) => r.ok || console.error("telegram send:", r.description));
+// A turn started on the Sprite: the service keeps it up until the turn ends (as the bar's awake), with the due key.
+const awake = () => { const a = appTools().awake; if (a) fetch(a.api, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sub: E.USER_SUB, key: a.key, awake: true }), signal: AbortSignal.timeout(10e3) }).catch((e) => console.error("awake:", e.message)); };
+const OPTS = /```options[ \t]*\n([\s\S]*?)```\s*$/;
+function tgReply(out, head = out.error ? "⚠ " : "") { // a trailing options block becomes buttons (callback_data o<i>)
+  const m = OPTS.exec(out.reply ?? "");
+  const opts = m ? m[1].split("\n").map((o) => o.replace(/^\s*[-*]\s+/, "").trim()).filter(Boolean).slice(0, 20) : [];
+  return say(head + (out.error ?? (m ? out.reply.slice(0, m.index) : out.reply ?? "")).trim(), opts.length ? { reply_markup: { inline_keyboard: opts.map((o, i) => [{ text: o.slice(0, 200), callback_data: `o${i}` }]) } } : {});
+}
+// A turn that didn't start in Telegram, after AK spec 41: the user's own (and their own Claude's) always, automatic ones
+// (schedules, the app's messages, other agents') only when they need the user: failed, shipped something, or ask for a
+// pick. No tab watching: now; one was: in 2 min, unless the user wrote again by then (they saw it).
+function notifyTg(out, push, ask, watched) {
+  if (!state.telegram?.chat || (push && !(out.error || out.submit || OPTS.test(out.reply ?? "")))) return;
+  const what = !push ? `You asked: “${ask.slice(0, 300)}${ask.length > 300 ? "…" : ""}”` : push.sched ? "Scheduled run" : push.replyTo ? "Another user's agent wrote" : "The app wrote";
+  const go = () => tgReply(out, `${out.error ? "⚠" : "✓"} ${what}${out.submit ? " · a form is waiting for your OK" : ""}\n\n`);
+  if (!watched) return go();
+  const at = Date.now();
+  setTimeout(() => state.history.some((h) => h.role === "user" && h.ts > at && (!h.from || h.from.startsWith("You"))) || go(), 120e3).unref();
+}
+function telegramUpdate(u) {
+  const t = state.telegram, q = u.callback_query, msg = q ? q.message : u.message, from = q ? q.from : u.message?.from;
+  if (!t || !Number.isSafeInteger(u.update_id) || from?.id !== t.owner || msg?.chat?.type !== "private") return;
+  if ((t.seen ??= []).includes(u.update_id)) return; // a resend
+  t.seen = [...t.seen, u.update_id].slice(-50);
+  let text = q ? null : String(msg.text ?? "").trim();
+  if (q) {
+    tg("answerCallbackQuery", { callback_query_id: q.id });
+    text = msg.reply_markup?.inline_keyboard?.flat()[Number(/^o(\d{1,2})$/.exec(q.data ?? "")?.[1] ?? -1)]?.text;
+  }
+  if (/^\/start\b/.test(text ?? "")) t.chat = msg.chat.id;
+  save();
+  if (!text || t.chat !== msg.chat.id) return;
+  if (/^\/start\b/.test(text)) return say("Connected. I'll answer you here. Reply to talk to me; /stop to stop.");
+  if (/^\/stop\b/.test(text)) return say("Stopped. Send /start to turn me back on.").then(() => ((t.chat = null), save()));
+  if (q) tg("editMessageReplyMarkup", { chat_id: msg.chat.id, message_id: msg.message_id }), say(`→ ${text}`);
+  text = text.slice(0, 8000);
+  if (busy()) { // after the running turn, in the bar's queue (state.pending); the same 10 at most
+    if ((state.pending ?? []).filter((m) => m.kind === "user").length >= 10) return say("Too many messages waiting. Try again in a bit.");
+    (state.pending ??= []).push({ kind: "user", text, images: [], tg: true });
+    save();
+    return say("I'm still on something: I'll take this next.");
+  }
+  userTurn(text, [], undefined, true);
 }
 
 // ---- HTTP ----
@@ -786,13 +844,20 @@ http
       }
       if (m.kind === "agent") return agentMessage(m, res);
       if (m.kind === "schedule") return res.writeHead(tick() ? 202 : 204).end(); // the service's tick: 202 a run started or queued
+      if (m.kind === "telegram") { // the user's own bot, or null: disconnect (the webhook goes while the old connector works)
+        if (!m.telegram && state.telegram) await tg("deleteWebhook");
+        const old = state.telegram;
+        state.telegram = m.telegram && { ...m.telegram, chat: old?.owner === m.telegram.owner && old.bot === m.telegram.bot ? old.chat : null };
+        save();
+        return json(res, 200, { ok: true });
+      }
       if (busy()) return json(res, 409, { error: "busy" });
       if (m.kind === "self") { // the user, from their own Claude through the app's MCP: the same as typing it here (a Yes counts)
         const text = String(m.text).trim().slice(0, 8000);
         state.history.push({ role: "user", from: "You, from your own Claude", text, ts: Date.now() });
         save();
         startJob(seen(text), []).catch((e) => console.error("self turn:", e));
-        return attach(res);
+        return attach(res, true);
       }
       const from = String(m.from).slice(0, 100), text = String(m.text).slice(0, 2000);
       const auto = (Array.isArray(m.auto) ? m.auto : []).filter((t) => CONFIRM.includes(t));
@@ -808,8 +873,19 @@ http
             "Your reply waits for the user in this chat: start by saying plainly what you did on your own (e.g. \"Published your page with the new section\"), then what the message is about and anything you only prepared."
           : "If it's relevant to the user, you may look things up and prepare a draft with your tools, but don't publish, send or make anything public. " +
             "Your reply waits for the user in this chat: tell them briefly what the message is about and what you prepared, and ask what they'd like to do.");
-      startJob(framed, [], { auto, act: !!m.act, people: m.kind === "message" }).catch((e) => console.error("push turn:", e));
-      return attach(res);
+      startJob(framed, [], { auto, act: !!m.act, people: m.kind === "message", kind: m.kind === "message" || m.kind === "reply" ? m.kind : "push" }).catch((e) => console.error("push turn:", e));
+      return attach(res, true);
+    }
+
+    // The user's bot's webhook (set by the service, with state.telegram.secret). Answered at once: Telegram resends a slow one.
+    if (req.method === "POST" && url.pathname === "/telegram") {
+      const want = Buffer.from(state.telegram?.secret ?? ""), got = Buffer.from(String(req.headers["x-telegram-bot-api-secret-token"] ?? ""));
+      if (!want.length || want.length !== got.length || !crypto.timingSafeEqual(want, got)) return json(res, 401, { error: "unauthorized" });
+      let u;
+      try { u = await readBody(req); } catch { return json(res, 400, { error: "bad update" }); }
+      json(res, 200, { ok: true });
+      try { telegramUpdate(u); } catch (e) { console.error("telegram:", e.message); }
+      return;
     }
 
     // An extra tool's sign-in comes back here, in the popup (no token: the one-time state is the check).
