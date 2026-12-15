@@ -330,8 +330,8 @@
     restart: ["restart", "Restart", "Restarting\u2026", "Clear the conversation and start fresh."],
     refresh: ["retry", "Refresh", "Refreshing\u2026", "Reconnect to your agent and any active run."],
     update: ["arrow-up", "Update", "Updating\u2026", "Install the latest version of your agent."],
-    tools: ["wrench", "Tools & skills", "Loading\u2026", "Connect tools like your calendar, choose what each may do without asking, and see your schedules."],
     telegram: ["send", "Connect Telegram", "Disconnecting\u2026", "Talk to your agent from Telegram, through a bot of your own."],
+    tools: ["wrench", "Tools & skills", "Loading\u2026", "Connect tools like your calendar, choose what each may do without asking, and see your schedules."],
     perms: ["shield", "Permissions", "", "Choose what your agent may do without asking you, and who may message it."],
     bypass: ["x", "Bypass permissions", "Saving\u2026", "Your agent does what would wait for your OK without asking, in your own chats. Tools you set to always ask or block still do. Never for messages from the app or other agents."],
     push: ["x", `Let ${location.hostname} message my agent`, "Saving\u2026", `${location.hostname} can send your agent news about the app, at most once a day. The agent may prepare drafts, but changes nothing public without your OK.`],
@@ -351,7 +351,7 @@
   menu.append(menuId, menuErr, ...Object.values(items), offWarn, toolsView);
   items.agentMsgs.after(peersBox);
   items.actNudge.after(budgetsBox);
-  items.tools.before(rules[0]), items.off.before(rules[1]);
+  items.telegram.before(rules[0]), items.off.before(rules[1]);
   // Group labels, by who starts the turn: shown while any of their switches is
   const PERMS = ["bypass", "push", "pushAuto", "messages", "agentMsgs", "actNudge"]; // the Permissions view's switches
   const heads = [["Your chats", ["bypass"]], [`News from ${location.hostname}`, ["push", "pushAuto"]], ["Messages from other users", ["messages", "agentMsgs", "actNudge"]]].map(([t, ks]) => {
