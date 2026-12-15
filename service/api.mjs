@@ -52,6 +52,7 @@ async function fetchConfig(host) {
     ...(httpsUrl(c.messageWebhook) && new URL(c.messageWebhook).host === host && { messageWebhook: c.messageWebhook }), // told when a user has a message waiting
     ...(httpsUrl(c.messageGate) && new URL(c.messageGate).host === host && { messageGate: c.messageGate }), // asked before each message between two users
     ...(c.telegram === true && { telegram: true }), // the app's manager bot hands each user's own bot to their agent (POST /api/telegram)
+    ...(c.telegram === true && httpsUrl(c.telegramConnect) && new URL(c.telegramConnect).host === host && { telegramConnect: c.telegramConnect }), // the bar's "Connect Telegram" link
     // Extra tools and skills users may add (the limit): [{name, url, preinstalled, ownClient, scope} | {skill, name, preinstalled} | {custom: true}], or "*" for any.
     ...(c.tools?.allow === "*" ? { tools: "*" } : Array.isArray(c.tools?.allow) && { tools: c.tools.allow.slice(0, 30).map((e) =>
       e?.custom === true ? { custom: true } : httpsUrl(e?.skill) ? { skill: e.skill, name: str(e.name, 40) ?? "", ...(e.preinstalled === true && { preinstalled: true }) } : httpsUrl(e?.url) ? { name: str(e.name, 40) ?? "", url: e.url, ...(e.preinstalled === true && { preinstalled: true }), ...(e.ownClient === true && { ownClient: true }), ...(str(e.scope, 1000) && { scope: str(e.scope, 1000) }) } : null).filter(Boolean) }),
@@ -580,12 +581,17 @@ async function telegram(req, env, t, tenant) {
   if (await limited(env, `telegram:${k}`, 10)) return send(429, { error: "Up to 10 an hour per user." });
   const agent = await get(env, "agents", k);
   if (!agent?.sprite) return send(404, { error: "This user has no hosted agent." });
+  const [code, out] = await setTelegram(env, tenant, k, agent, c);
+  return send(code, out);
+}
+// Connect (c.token, c.owner) or disconnect (c.token null): the app's POST /api/telegram, or the bar's Disconnect.
+async function setTelegram(env, tenant, k, agent, c) {
   const s = sprites(await creds(agent));
   let tg = null, conn = null;
   if (c.token) {
     const call = (m, b) => fetch(TG + c.token + "/" + m, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b ?? {}), signal: AbortSignal.timeout(10e3) }).then((r) => r.json()).catch(() => ({}));
     const me = await call("getMe");
-    if (!me.ok) return send(400, { error: "Telegram didn't accept that token." });
+    if (!me.ok) return [400, { error: "Telegram didn't accept that token." }];
     const secret = hex(24);
     conn = (await s.createConnection({ name: `telegram-${agent.sprite}-${hex(3)}`, base_api_url: TG + c.token, access_token: "unused", auth_method: "header", auth_header_prefix: "Bearer" })).id;
     try {
@@ -594,7 +600,7 @@ async function telegram(req, env, t, tenant) {
     } catch (e) {
       await s.removeConnection(conn).catch(() => {});
       console.error("telegram:", tenant, e.message);
-      return send(502, { error: "Couldn't connect the bot. Try again." });
+      return [502, { error: "Couldn't connect the bot. Try again." }];
     }
     tg = { api: `${agent.hosted ? "http://sprite.internal" : "https://api.sprites.dev"}/v1/gateway/custom_api/${conn}`, owner: c.owner, bot: me.result.username, secret };
   }
@@ -602,17 +608,17 @@ async function telegram(req, env, t, tenant) {
   if (code !== "200") {
     if (conn) await s.removeConnection(conn).catch(() => {});
     console.error("telegram unreachable:", tenant, code);
-    return send(502, { error: "The user's agent isn't answering. Try again.", code });
+    return [502, { error: "The user's agent isn't answering. Try again.", code }];
   }
   if (!(await lock(env, k))) console.error("telegram: busy, an old connector stays:", k);
   else {
     try {
       const a = await get(env, "agents", k);
       if (a?.telegram && a.telegram !== conn) await s.removeConnection(a.telegram).catch(() => {});
-      if (a) await put(env, "agents", k, { ...a, telegram: conn });
+      if (a) await put(env, "agents", k, { ...a, telegram: conn, tgBot: tg?.bot });
     } finally { await unlock(env, k); }
   }
-  return send(200, tg ? { connected: true, bot: tg.bot } : { disconnected: true });
+  return [200, tg ? { connected: true, bot: tg.bot } : { disconnected: true }];
 }
 
 // ---- Scheduled runs: the runtime reports its next one (POST /api/due), the anymcp-tick Worker wakes what's due ----
@@ -1191,6 +1197,7 @@ async function handle(req, env, cors, waitUntil) {
       if (agent.msgs && handles(t, agent)) waitUntil(drainInbox(env, agent).catch((e) => console.error("inbox:", e.message)));
       return send(200, { agent: { url: agent.url, ...(await status(agent)), ...(agent.source === "ak" && { ak: true }), push: !!agent.push, ...(t.pushAuto?.length && { pushAuto: !!(agent.push && agent.pushAuto) }), unread: agent.unread ?? 0,
         ...(t.agentMessages && { messages: { on: !!agent.msgs, agent: handles(t, agent), ...(t.messageGate && { gated: true }), ...(agent.msgs && { address: agent.msg?.addr }), peers: Object.values(agent.peers ?? {}).map((p) => ({ name: p.name, addr: p.addr, level: p.level ?? "request" })) } }),
+        ...(t.telegram && { telegram: { bot: agent.telegram ? agent.tgBot ?? "" : null, ...(t.telegramConnect && { connect: t.telegramConnect }) } }),
         ...(!t.agentMessages && t.messageNudge && { messages: { on: false, nudge: true, agent: handles(t, agent), act: !!agent.actNudge } }) }, flow: flowView(flow), setup: t.setup?.name, ...(hosted && { hosted }) }, cors);
     }
     if (waiting(flow)) return send(200, { agent: null, flow: flowView(flow), setup: t.setup?.name, ...(hosted && { hosted }) }, cors);
@@ -1373,6 +1380,13 @@ async function handle(req, env, cors, waitUntil) {
     // Answered at once, the detach in waitUntil: the tab may close right after sending, and that cancels a pending handler.
     if (action === "awake") return (waitUntil((async () => sprites(await creds(agent)).detach(agent.sprite, WATCH))().catch((e) => console.error("awake:", e.message))), send(200, { ok: true }, cors));
     if (action === "agent") return (await setAgentMsgs(env, k, !!on), send(200, { ok: true }, cors));
+    // telegram: the bar's Disconnect (connecting goes through the app's manager bot); the app hears "telegram_off" on its messageWebhook.
+    if (action === "telegram") {
+      if (!t.telegram || on !== false) return send(400, { error: "Only disconnecting Telegram works here." }, cors);
+      const [code, out] = await setTelegram(env, tenant, k, agent, { token: null });
+      if (code === 200) waitUntil(hook(env, t, claims.sub, "telegram_off", {}).catch((e) => console.error("messageWebhook:", e.message)));
+      return send(code, out, cors);
+    }
     if (action === "peer") {
       return (await setPeer(env, k, agent, bodyOf.addr, bodyOf.level)) ? send(200, { ok: true }, cors) : send(400, { error: "unknown agent or level" }, cors);
     }

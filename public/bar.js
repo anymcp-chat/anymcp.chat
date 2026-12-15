@@ -75,6 +75,7 @@
     trash: '<path d="M10 11v6m4-6v6m5-11v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
     copy: '<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
     check: '<path d="M20 6 9 17l-5-5"/>',
+    send: '<path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/>',
     retry: '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>', // rotate-cw
     restart: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>', // rotate-ccw
     x: '<path d="M18 6 6 18M6 6l12 12"/>',
@@ -330,6 +331,7 @@
     refresh: ["retry", "Refresh", "Refreshing\u2026", "Reconnect to your agent and any active run."],
     update: ["arrow-up", "Update", "Updating\u2026", "Install the latest version of your agent."],
     tools: ["wrench", "Tools & skills", "Loading\u2026", "Connect tools like your calendar, choose what each may do without asking, and see your schedules."],
+    telegram: ["send", "Connect Telegram", "Disconnecting\u2026", "Talk to your agent from Telegram, through a bot of your own."],
     perms: ["shield", "Permissions", "", "Choose what your agent may do without asking you, and who may message it."],
     bypass: ["x", "Bypass permissions", "Saving\u2026", "Your agent does what would wait for your OK without asking, in your own chats. Tools you set to always ask or block still do. Never for messages from the app or other agents."],
     push: ["x", `Let ${location.hostname} message my agent`, "Saving\u2026", `${location.hostname} can send your agent news about the app, at most once a day. The agent may prepare drafts, but changes nothing public without your OK.`],
@@ -381,10 +383,11 @@
       if (k === "pushAuto") b.style.display = agent?.push && "pushAuto" in agent ? "" : "none"; // the app lists tools, and push is on
       if (k === "bypass") b.style.display = tools ? "" : "none";
       if (k === "actNudge") b.style.display = agent?.messages?.nudge && agent.messages.agent ? "" : "none"; // the app's message nudges, handled by the agent
+      if (k === "telegram") b.style.display = agent?.telegram && (agent.telegram.bot !== null || agent.telegram.connect) ? "" : "none"; // the app has telegram on: connected, or a connect link
       if (k === "tools") b.style.display = tools && (tools.browser || tools.allow === "*" || tools.allow.length || tools.mcps.length || tools.skills.length || tools.schedules?.length) ? "" : "none";
       avail[k] = b.style.display !== "none";
       if (toolsOpen || (k !== "perms" && permsOpen !== PERMS.includes(k))) b.style.display = "none"; // each view shows only its own items
-      b.append(pendingAct === k ? l("div", "ak-spin ak-menu-spin") : icon(check && v ? "check" : ic, 16), l("span", "", (s) => (s.textContent = pendingAct === k ? busyLabel : k === "off" && offArmed ? "Tap again to turn off" : k === "tools" ? `${label} (${tools ? 1 + (tools.web !== "block") + (!!tools.browser && tools.browser.rule !== "block") + (!!tools.shell && tools.shell !== "block") + tools.mcps.length + tools.skills.length : 0})` : k === "perms" && !permsOpen && tools?.bypass ? `${label} \u00b7 Bypass on` : label)));
+      b.append(pendingAct === k ? l("div", "ak-spin ak-menu-spin") : icon(check && v ? "check" : ic, 16), l("span", "", (s) => (s.textContent = pendingAct === k ? busyLabel : k === "off" && offArmed ? "Tap again to turn off" : k === "tools" ? `${label} (${tools ? 1 + (tools.web !== "block") + (!!tools.browser && tools.browser.rule !== "block") + (!!tools.shell && tools.shell !== "block") + tools.mcps.length + tools.skills.length : 0})` : k === "perms" && !permsOpen && tools?.bypass ? `${label} \u00b7 Bypass on` : k === "telegram" && agent?.telegram?.bot != null ? `Telegram: on${agent.telegram.bot ? ` \u00b7 @${agent.telegram.bot}` : ""}` : label)));
       b.disabled = pendingAct !== null || (k === "stop" && !busy);
     }
     for (const [h, ks] of heads) show(h, permsOpen && ks.some((k) => avail[k]));
@@ -471,6 +474,13 @@
   on(items.refresh, "click", () => menuAct("refresh", async () => (await refresh(), await loadConversation())));
   on(items.update, "click", () => menuAct("update", async () => (await svc("/api/agent", { action: "update" }), await refresh())));
   on(items.push, "click", () => menuAct("push", () => push(!agent.push)));
+  // Telegram: connecting goes through the app's own page (its manager bot makes the user's bot); Disconnect is ours.
+  on(items.telegram, "click", () => {
+    const tg = agent?.telegram;
+    if (tg?.bot == null) return void (tg?.connect && (location.href = tg.connect));
+    if (!confirm(`Disconnect Telegram? ${tg.bot ? `@${tg.bot}` : "Your bot"} stops talking to your agent. You can connect again from ${location.hostname}.`)) return;
+    menuAct("telegram", async () => (await svc("/api/agent", { action: "telegram", on: false }), await refresh()));
+  });
   // ---- Tools & skills: the user's extra tools (MCPs the app allows), each with a rule; kept on the agent ----
   on(items.actNudge, "click", () => {
     const v = !agent.messages?.act;
