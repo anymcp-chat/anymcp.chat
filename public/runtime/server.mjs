@@ -681,7 +681,6 @@ function attach(res, push) { // push: the service's /push curl, held open to kee
 }
 async function startJob(text, images, push, tg) {
   const j = (job = { frames: [], subs: new Set(), done: false, at: Date.now() });
-  if (tg) awake();
   if (state.schedules?.length) reportDue(); // again each turn: a report that failed when the schedule was made would leave it never woken
   cancelled = false;
   const send = (f) => (j.frames.push(f), j.subs.forEach((r) => frame(r, f)));
@@ -760,7 +759,7 @@ const tg = (method, body = {}) => fetch(`${state.telegram.api}/${method}`, { met
 const say = (text, extra) => state.telegram?.chat && tg("sendMessage", { chat_id: state.telegram.chat, text: text.slice(0, 4096) || "(no reply)", ...extra })
   .then((r) => r.ok || console.error("telegram send:", r.description));
 // A turn started on the Sprite: the service keeps it up until the turn ends (as the bar's awake), with the due key.
-const awake = () => { const a = appTools().awake; if (a) fetch(a.api, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sub: E.USER_SUB, key: a.key, awake: true }), signal: AbortSignal.timeout(10e3) }).catch((e) => console.error("awake:", e.message)); };
+const awake = async () => { const a = appTools().awake; if (a) await fetch(a.api, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sub: E.USER_SUB, key: a.key, awake: true }), signal: AbortSignal.timeout(10e3) }).catch((e) => console.error("awake:", e.message)); };
 const OPTS = /```options[ \t]*\n([\s\S]*?)```\s*$/;
 function tgReply(out, head = out.error ? "⚠ " : "") { // a trailing options block becomes buttons (callback_data o<i>)
   const m = OPTS.exec(out.reply ?? "");
@@ -778,14 +777,14 @@ function notifyTg(out, push, ask, watched) {
   const at = Date.now();
   setTimeout(() => state.history.some((h) => h.role === "user" && h.ts > at && (!h.from || h.from.startsWith("You"))) || go(), 120e3).unref();
 }
-function telegramUpdate(u) {
+async function telegramUpdate(u) { // awaited before Telegram's 200: once no request is open the Sprite pauses and work left after it freezes
   const t = state.telegram, q = u.callback_query, msg = q ? q.message : u.message, from = q ? q.from : u.message?.from;
   if (!t || !Number.isSafeInteger(u.update_id) || from?.id !== t.owner || msg?.chat?.type !== "private") return;
   if ((t.seen ??= []).includes(u.update_id)) return; // a resend
   t.seen = [...t.seen, u.update_id].slice(-50);
   let text = q ? null : String(msg.text ?? "").trim();
   if (q) {
-    tg("answerCallbackQuery", { callback_query_id: q.id });
+    await tg("answerCallbackQuery", { callback_query_id: q.id });
     text = msg.reply_markup?.inline_keyboard?.flat()[Number(/^o(\d{1,2})$/.exec(q.data ?? "")?.[1] ?? -1)]?.text;
   }
   if (/^\/start\b/.test(text ?? "")) t.chat = msg.chat.id;
@@ -793,8 +792,9 @@ function telegramUpdate(u) {
   if (!text || t.chat !== msg.chat.id) return;
   if (/^\/start\b/.test(text)) return say("Connected. I'll answer you here. Reply to talk to me; /stop to stop.");
   if (/^\/stop\b/.test(text)) return say("Stopped. Send /start to turn me back on.").then(() => ((t.chat = null), save()));
-  if (q) tg("editMessageReplyMarkup", { chat_id: msg.chat.id, message_id: msg.message_id }), say(`→ ${text}`);
+  if (q) await Promise.all([tg("editMessageReplyMarkup", { chat_id: msg.chat.id, message_id: msg.message_id }), say(`→ ${text}`)]);
   text = text.slice(0, 8000);
+  await awake(); // the service keeps the Sprite up until the turn ends; then idle or queue, in one tick
   if (busy()) { // after the running turn, in the bar's queue (state.pending); the same 10 at most
     if ((state.pending ?? []).filter((m) => m.kind === "user").length >= 10) return say("Too many messages waiting. Try again in a bit.");
     (state.pending ??= []).push({ kind: "user", text, images: [], tg: true });
@@ -877,15 +877,14 @@ http
       return attach(res, true);
     }
 
-    // The user's bot's webhook (set by the service, with state.telegram.secret). Answered at once: Telegram resends a slow one.
+    // The user's bot's webhook (set by the service, with state.telegram.secret). Answered once the update is handled (a few s at most).
     if (req.method === "POST" && url.pathname === "/telegram") {
       const want = Buffer.from(state.telegram?.secret ?? ""), got = Buffer.from(String(req.headers["x-telegram-bot-api-secret-token"] ?? ""));
       if (!want.length || want.length !== got.length || !crypto.timingSafeEqual(want, got)) return json(res, 401, { error: "unauthorized" });
       let u;
       try { u = await readBody(req); } catch { return json(res, 400, { error: "bad update" }); }
-      json(res, 200, { ok: true });
-      try { telegramUpdate(u); } catch (e) { console.error("telegram:", e.message); }
-      return;
+      await telegramUpdate(u).catch((e) => console.error("telegram:", e.message));
+      return json(res, 200, { ok: true });
     }
 
     // An extra tool's sign-in comes back here, in the popup (no token: the one-time state is the check).

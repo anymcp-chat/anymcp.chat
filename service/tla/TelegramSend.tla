@@ -1,8 +1,8 @@
 ---- MODULE TelegramSend ----
 \* The user's own Telegram bot as a second sender beside the bar (public/runtime/server.mjs: POST /telegram ->
 \* telegramUpdate; the bar's POST /messages). Telegram resends an update until it gets a 200, over up to 40 parallel
-\* connections, so updates can arrive twice and out of order. The runtime answers 200 first, then (in the same tick)
-\* drops an update id it has seen, else starts a turn when idle or adds it to state.pending; next() runs pending one
+\* connections, so updates can arrive twice and out of order. The runtime (in one tick) drops an update id it has seen,
+\* then, after asking the service to keep it awake, (in one tick) starts a turn when idle or adds it to state.pending, then answers 200; next() runs pending one
 \* at a time after each turn. The bar starts a turn only when idle (409 busy) or queues into the same pending.
 \* Fixed = FALSE: dedupe on the highest update id seen (update 2 first, then 1: 1 is dropped as a resend, lost).
 \* Fixed = TRUE (shipped): dedupe on the set of recent ids (state.telegram.seen).
