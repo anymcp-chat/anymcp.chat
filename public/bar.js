@@ -796,7 +796,7 @@
       if (o.thumbs?.length) b.append(thumbs(o.thumbs));
       else if (o.photos)
         b.append(l("div", "ak-t-attach", (a) => a.append(icon("camera", 11), l("span", "", (s) => (s.textContent = o.photos === 1 ? "1 photo" : `${o.photos} photos`)))));
-      if (o.from) b.append(l("div", "ak-t-attach", (a) => a.append(l("span", "", (s) => (s.textContent = `From ${o.from}, not you`)))));
+      if (o.from) b.append(l("div", "ak-t-attach", (a) => a.append(l("span", "", (s) => (s.textContent = o.from.startsWith("You") ? o.from : `From ${o.from}, not you`)))));
       if (o.files) b.append(l("div", "ak-t-attach", (a) => a.append(icon("paperclip", 11), l("span", "", (s) => (s.textContent = typeof o.files === "string" ? o.files : o.files === 1 ? "1 file" : `${o.files} files`)))));
       b.append(l("div", "", (d) => d.append(l("span", "", (s) => (s.textContent = text)))));
       return row("user", ">", b);
