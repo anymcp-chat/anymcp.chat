@@ -847,7 +847,7 @@ http
       if (m.kind === "telegram") { // the user's own bot, or null: disconnect (the webhook goes while the old connector works)
         if (!m.telegram && state.telegram) await tg("deleteWebhook");
         const old = state.telegram;
-        state.telegram = m.telegram && { ...m.telegram, chat: old?.owner === m.telegram.owner && old.bot === m.telegram.bot ? old.chat : null };
+        state.telegram = m.telegram && { ...m.telegram, chat: old?.owner === m.telegram.owner && old.bot === m.telegram.bot ? old.chat : m.telegram.owner }; // a private chat's id is the user's: a bot they already started (a reconnect) answers at once; a new one fails quietly until their Start
         save();
         return json(res, 200, { ok: true });
       }
