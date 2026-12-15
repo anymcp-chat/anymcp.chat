@@ -477,7 +477,7 @@
   // Telegram: connecting goes through the app's own page (its manager bot makes the user's bot); Disconnect is ours.
   on(items.telegram, "click", () => {
     const tg = agent?.telegram;
-    if (tg?.bot == null) return void (tg?.connect && (location.href = tg.connect));
+    if (tg?.bot == null) return void (tg?.connect && window.open(tg.connect, "_blank", "noopener")); // a new tab: the app's link goes on to Telegram, the chat stays
     if (!confirm(`Disconnect Telegram? ${tg.bot ? `@${tg.bot}` : "Your bot"} stops talking to your agent. You can connect again from ${location.hostname}.`)) return;
     menuAct("telegram", async () => (await svc("/api/agent", { action: "telegram", on: false }), await refresh()));
   });
