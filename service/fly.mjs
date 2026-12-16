@@ -79,6 +79,8 @@ export function sprites({ sprites_api, sprites_token, beta }) {
     createConnection: (body) => call("POST", "/oauth/connections/custom_api", body).then((d) => d.connection ?? d.data ?? d),
     connections: () => call("GET", "/oauth/connections").then((d) => d.connections ?? d.data ?? d),
     removeConnection: (id) => call("DELETE", `/oauth/connections/${id}`),
+    // Its gateway from inside a Sprite: Sprites 2 accounts only reach sprite.internal, older ones only api.sprites.dev; the snippet says which
+    gateway: (id) => call("GET", `/oauth/connections/${id}`).then((d) => `${/http:\/\/sprite\.internal\//.test((d.connection ?? d.data ?? d).usage_snippet ?? "") ? "http://sprite.internal" : "https://api.sprites.dev"}/v1/gateway/custom_api/${id}`),
     setPolicy: (id, namePrefix) => call("PUT", `/oauth/connections/${id}`, { access_policy: { name_prefix: namePrefix } }),
     setLabels: (id, labels) => call("PUT", `/oauth/connections/${id}`, { access_policy: { sprite_labels: labels } }), // Sprites 2: only Sprites with one of these labels
     setToken: (id, token) => call("PUT", `/oauth/connections/custom_api/${id}`, { access_token: token }), // a new key, same connection

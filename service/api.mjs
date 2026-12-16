@@ -248,7 +248,7 @@ async function advance(env, flow, t) {
       for (const c of ours) if (c !== keep && mine(c.access_policy?.name_prefix)) await s.removeConnection(c.id).catch(() => {});
       if (keep) {
         if (keep.access_policy?.name_prefix !== P) await s.setPolicy(keep.id, P);
-        Object.assign(flow, { connection: keep.id, reused: true });
+        Object.assign(flow, { connection: keep.id, gateway: await s.gateway(keep.id), reused: true });
         await s.exec(flow.sprite, instructionsCmd(t), { timeoutMs: 30e3 }), await s.exec(flow.sprite, install(env, flow, t), { timeoutMs: 30e3 });
         return to(flow, "install", "installing the agent with your saved Claude sign-in");
       }
@@ -272,7 +272,7 @@ async function advance(env, flow, t) {
         flow.loginUrl = null;
         return to(flow, "claude", "starting Claude sign-in", r?.error ?? "Claude sign-in took too long. Try again.");
       }
-      flow.connection = r.id;
+      Object.assign(flow, { connection: r.id, gateway: await s.gateway(r.id) });
       const P = prefix(flow.tenant);
       await s.setPolicy(r.id, P); // shared by this app's Sprites
       // A new Claude account replaces the app's old connector (setup only runs while the app has no agent).
@@ -313,7 +313,7 @@ function runtimeEnv(flow, t) {
 const claudeEnv = (a) =>
   a.claude
     ? { ANTHROPIC_BASE_URL: a.claude.base_url, CLAUDE_CODE_OAUTH_TOKEN: a.claude.token, ANTHROPIC_MODEL: a.claude.model, MODEL: a.claude.model }
-    : { ANTHROPIC_BASE_URL: `${a.hosted ? "http://sprite.internal" : "https://api.sprites.dev"}/v1/gateway/custom_api/${a.connection}`, // Sprites 2: its gateway from inside
+    : { ANTHROPIC_BASE_URL: a.gateway ?? `${a.hosted ? "http://sprite.internal" : "https://api.sprites.dev"}/v1/gateway/custom_api/${a.connection}`, // hosted: Sprites 2
       // An app's API key goes as a plain bearer token (Sprites' connector only sends Authorization), never as a Claude sign-in.
       ...(a.hosted && a.tenant !== PG ? { ANTHROPIC_AUTH_TOKEN: "placeholder" } : { CLAUDE_CODE_OAUTH_TOKEN: "placeholder" }) };
 
@@ -336,7 +336,7 @@ const health = `for _ in $(seq 30); do curl -sf localhost:8080/health >/dev/null
 function install(env, flow, t) {
   const vars = runtimeEnv(flow, t); // and the app's tools limit now, not at the next page load (until then every connect failed)
   const envFile = Object.entries(vars).map(([k, v]) => `${k}=${shq(v)}`).join("\n") + "\n";
-  const run = `#!/usr/bin/env bash\nset -a; . "$HOME/anymcp.env"; set +a\nexport PATH="$HOME/.local/bin:$PATH"\nexec node "$HOME/anymcp/app/server.mjs"\n`;
+  const run = `#!/usr/bin/env bash\nset -a; . "$HOME/anymcp.env"; set +a\nexport PATH="$HOME/.local/bin:/opt/s2-default/bin:$PATH"\nexec node "$HOME/anymcp/app/server.mjs"\n`;
   const steps = [
     `mkdir -p ~/anymcp/app && ${download(env)}`,
     `printf %s ${shq(b64(run))} | base64 -d > ~/anymcp-run.sh && chmod 700 ~/anymcp-run.sh`,
@@ -457,7 +457,7 @@ async function accept(env, k, flow, agent, t) {
   if (agent) {
     const s = sprites(await creds(o));
     await s.get(agent.sprite).catch((e) => Promise.reject(e.status === 404 ? new Error("That setup uses a different Fly account than your agent. Turn the agent off, then turn it on again.") : e));
-    Object.assign(agent, { assertion: o.assertion, fly: o.fly, connection: o.connection, claude: o.claude });
+    Object.assign(agent, { assertion: o.assertion, fly: o.fly, connection: o.connection, gateway: o.connection && (await s.gateway(o.connection)), claude: o.claude });
     const vars = Object.entries({ MODEL: t.model ?? "", ...claudeEnv(agent) }).map(([n, v]) => `${n}=${shq(v)}`).join("\n") + "\n";
     await s.exec(agent.sprite, `umask 077 && cd ~ && grep -vE '^(ANTHROPIC_BASE_URL|CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_MODEL|MODEL)=' anymcp.env > anymcp.env.new; ` +
       `printf %s ${shq(b64(vars))} | base64 -d >> anymcp.env.new && mv anymcp.env.new anymcp.env && sprite-env services restart anymcp && ${health}`, { timeoutMs: 90e3 });
@@ -467,6 +467,7 @@ async function accept(env, k, flow, agent, t) {
   Object.assign(flow, { assertion: o.assertion, fly: o.fly, connection: o.connection, claude: o.claude, creds: null, offer: null });
   if (!o.assertion) return to(Object.assign(flow, { sprite: spriteName(flow.tenant) }), "starting", "getting a Fly code"); // our own Fly step, then install
   const s = await api(flow);
+  if (o.connection) flow.gateway = await s.gateway(o.connection);
   const sprite = await s.create(flow.sprite).catch((e) => (e.status === 409 ? s.get(flow.sprite) : Promise.reject(e)));
   await s.setPublic(flow.sprite);
   flow.url = sprite.url.replace(/\/$/, "");
@@ -602,7 +603,7 @@ async function setTelegram(env, tenant, k, agent, c) {
       console.error("telegram:", tenant, e.message);
       return [502, { error: "Couldn't connect the bot. Try again." }];
     }
-    tg = { api: `${agent.hosted ? "http://sprite.internal" : "https://api.sprites.dev"}/v1/gateway/custom_api/${conn}`, owner: c.owner, bot: me.result.username, secret };
+    tg = { api: agent.hosted ? `http://sprite.internal/v1/gateway/custom_api/${conn}` : await s.gateway(conn), owner: c.owner, bot: me.result.username, secret };
   }
   const code = await deliver(env, agent, { kind: "telegram", telegram: tg, run: false }); // a disconnect: the runtime deletes the webhook through the old connector first
   if (code !== "200") {
@@ -1212,9 +1213,9 @@ async function handle(req, env, cors, waitUntil) {
         if (!(flow = await get(env, "flows", k)) || flow.step === "error") return send(200, { agent: null, flow: flowView(flow), setup: t.setup?.name, ...(hosted && { hosted }) }, cors);
         const done = await advance(env, flow, t).catch((e) => void to(flow, "error", "", e.message));
         if (done === "done") {
-          const { tenant, sub, email, sprite, url, connection, claude, source, assertion, fly, hosted } = flow;
+          const { tenant, sub, email, sprite, url, connection, gateway, claude, source, assertion, fly, hosted } = flow;
           // Agent messages the user had on without a hosted agent carry over: same address, levels and inbox.
-          let a = { ...(row && { msgs: row.msgs, agentMsgs: row.agentMsgs, msg: row.msg, name: row.name, peers: row.peers, recv: row.recv, sent: row.sent }), tenant, sub, email, sprite, url, connection, claude, source, assertion, fly, ...(hosted && { hosted }), createdAt: new Date().toISOString() };
+          let a = { ...(row && { msgs: row.msgs, agentMsgs: row.agentMsgs, msg: row.msg, name: row.name, peers: row.peers, recv: row.recv, sent: row.sent }), tenant, sub, email, sprite, url, connection, gateway, claude, source, assertion, fly, ...(hosted && { hosted }), createdAt: new Date().toISOString() };
           if (a.msgs) a = await setMessages(env, t, tenant, a, true, claims).catch(() => ({ ...a, msgs: false }));
           await put(env, "agents", k, a);
           await put(env, "flows", k, null);
