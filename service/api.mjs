@@ -324,8 +324,12 @@ const download = (env) => RUNTIME.map((f) => `curl -fsSL ${shq(`${base(env)}/run
 // and the Sprite's own URL (the extra tools' sign-in comes back to it), read by the runtime on each turn.
 // due: where the runtime reports its next scheduled run (POST /api/due, with this agent's key).
 const toolsJson = (t, url, due) => `mkdir -p ~/anymcp && printf %s ${shq(b64(JSON.stringify({ allow: t.tools ?? [], self: url, budgets: t.budgets ?? {}, ...(t.browser && { browser: true }), ...(t.studio && { studio: true }), ...(t.schedules === false ? { schedules: false } : due && { due }), ...(due && { awake: due }) })))} | base64 -d > ~/anymcp/tools.json`;
+// Sprites 2 can drop a service it was told to keep (a Sprite resumed on a new host with only its http entry: the agent
+// 502s). Recreate anymcp as install does, unless an install is running (it recreates it itself). As AK Cloud's e3be197.
+const revive = `{ [ ! -x ~/anymcp-run.sh ] || tmux has-session -t anymcp-install 2>/dev/null || sprite-env services list | grep -q '"anymcp"' || ` +
+  `timeout 60 sprite-env services create anymcp --cmd "$HOME/anymcp-run.sh" --http-port 8080 >/dev/null || true; }`;
 const autoUpdate = (env, t, agent, due) =>
-  (t ? `${toolsJson(t, agent.url, due)} && ` : "") +
+  `${revive} && ` + (t ? `${toolsJson(t, agent.url, due)} && ` : "") +
   `mkdir -p ~/anymcp/app/new && cd ~/anymcp/app && ${download(env).replaceAll("/app/", "/app/new/")} && ` +
   `{ ${RUNTIME.map((f) => `cmp -s new/${f} ${f}`).join(" && ")} || { curl -sf localhost:8080/health | grep -q '"busy":false' && mv new/* . && sprite-env services restart anymcp; }; }`;
 // The app's instructions, on their own, before each install and on page loads: exec's command goes in its URL (Sprites
@@ -368,7 +372,7 @@ async function act(env, k, agent, action, ended = false) {
     await put(env, "agents", k, null);
     return { left: agent.sprite };
   }
-  if (action === "restart") await s.exec(agent.sprite, `sprite-env services restart anymcp && ${health}`, { timeoutMs: 90e3 });
+  if (action === "restart") await s.exec(agent.sprite, `${revive} && sprite-env services restart anymcp && ${health}`, { timeoutMs: 90e3 });
   else if (action === "update") await s.exec(agent.sprite, `${download(env)} && sprite-env services restart anymcp && ${health}`, { timeoutMs: 90e3 });
   else if (action === "delete") {
     // Turning off and on again doesn't renew what an app's key covers: what it spent carries over (not after a session's hours).
