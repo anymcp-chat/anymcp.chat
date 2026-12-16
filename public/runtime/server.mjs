@@ -756,8 +756,19 @@ function agentMessage(m, res) {
 // Only the owner's private chat counts; their words are theirs, as typed in the bar (a Yes counts). service/tla/TelegramSend.tla.
 const tg = (method, body = {}) => fetch(`${state.telegram.api}/${method}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(15e3) })
   .then((r) => r.json()).catch((e) => ({ ok: false, description: e.message }));
-const say = (text, extra) => state.telegram?.chat && tg("sendMessage", { chat_id: state.telegram.chat, text: text.slice(0, 4096) || "(no reply)", ...extra })
-  .then((r) => r.ok || console.error("telegram send:", r.description));
+// The reply's Markdown as Telegram HTML (bold, code, links, headings, bullets), as Agent Keyboard's tgHtml: every tag in pairs, so it parses.
+const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const tgHtml = (md) => md.split(/(```[\s\S]*?```|`[^`\n]+`)/).map((p, i) => i % 2
+  ? p.startsWith("```") ? `<pre>${esc(p.replace(/^```[^\n]*\n?/, "").replace(/\n?```$/, ""))}</pre>` : `<code>${esc(p.slice(1, -1))}</code>`
+  : esc(p).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2">$1</a>')
+    .replace(/^#{1,6} +(.+)$/gm, "<b>$1</b>").replace(/^(\s*)[-*] /gm, "$1• ")).join("");
+const say = async (text, extra) => { // as HTML; the plain text if Telegram can't parse it
+  if (!state.telegram?.chat) return;
+  const body = { chat_id: state.telegram.chat, link_preview_options: { is_disabled: true }, ...extra }, t = text.slice(0, 4096) || "(no reply)";
+  let r = await tg("sendMessage", { ...body, text: tgHtml(t).slice(0, 4096), parse_mode: "HTML" });
+  if (!r.ok && /can't parse/i.test(r.description ?? "")) r = await tg("sendMessage", { ...body, text: t });
+  return r.ok || console.error("telegram send:", r.description);
+};
 // A turn started on the Sprite: the service keeps it up until the turn ends (as the bar's awake), with the due key.
 const awake = async () => { const a = appTools().awake; if (a) await fetch(a.api, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sub: E.USER_SUB, key: a.key, awake: true }), signal: AbortSignal.timeout(10e3) }).catch((e) => console.error("awake:", e.message)); };
 const OPTS = /```options[ \t]*\n([\s\S]*?)```\s*$/;
