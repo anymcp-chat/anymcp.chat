@@ -786,7 +786,10 @@ function notifyTg(out, push, ask, watched, did) {
   const go = () => tgReply(out, `${out.error ? "⚠" : "✓"} ${what}${out.submit ? " · a form is waiting for your OK" : ""}\n\n`);
   if (!watched) return go();
   const at = Date.now();
-  setTimeout(() => state.history.some((h) => h.role === "user" && h.ts > at && (!h.from || h.from.startsWith("You"))) || go(), 120e3).unref();
+  // The Sprite may pause after the turn, so the timer can fire only at the next wake, often the user's own next message,
+  // handled after overdue timers. Fired late, look again in 10 s, once that message has counted (as AK's d6d6a4a).
+  const wait = (ms) => { const due = Date.now() + ms; setTimeout(() => Date.now() > due + 5e3 ? wait(10e3) : state.history.some((h) => h.role === "user" && h.ts > at && (!h.from || h.from.startsWith("You"))) || go(), ms).unref(); };
+  wait(120e3);
 }
 async function telegramUpdate(u) { // awaited before Telegram's 200: once no request is open the Sprite pauses and work left after it freezes
   const t = state.telegram, q = u.callback_query, msg = q ? q.message : u.message, from = q ? q.from : u.message?.from;
