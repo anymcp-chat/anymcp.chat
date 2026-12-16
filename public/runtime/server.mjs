@@ -694,7 +694,7 @@ async function startJob(text, images, push, tg) {
   send(out.error ? { type: "error", error: out.error, ...(out.out && { out: true }) } : { type: "done", text: out.reply, ...(out.submit && { submit: out.submit }) });
   j.subs.forEach((r) => r.end());
   if (tg) await tgReply(out);
-  else notifyTg(out, push, ask, watched);
+  else await notifyTg(out, push, ask, watched); // before next(): the Sprite may pause once the turn ends
   // The turn finishes (and lands in history) even if every page went away.
   next();
 }
@@ -766,11 +766,11 @@ function tgReply(out, head = out.error ? "⚠ " : "") { // a trailing options bl
   const opts = m ? m[1].split("\n").map((o) => o.replace(/^\s*[-*]\s+/, "").trim()).filter(Boolean).slice(0, 20) : [];
   return say(head + (out.error ?? (m ? out.reply.slice(0, m.index) : out.reply ?? "")).trim(), opts.length ? { reply_markup: { inline_keyboard: opts.map((o, i) => [{ text: o.slice(0, 200), callback_data: `o${i}` }]) } } : {});
 }
-// A turn that didn't start in Telegram, after AK spec 41: the user's own (and their own Claude's) always, automatic ones
-// (schedules, the app's messages, other agents') only when they need the user: failed, shipped something, or ask for a
+// A turn that didn't start in Telegram, after AK spec 41: the user's own (and their own Claude's) and their schedules always,
+// automatic ones (the app's messages, other agents') only when they need the user: failed, shipped something, or ask for a
 // pick. No tab watching: now; one was: in 2 min, unless the user wrote again by then (they saw it).
 function notifyTg(out, push, ask, watched) {
-  if (!state.telegram?.chat || (push && !(out.error || out.submit || OPTS.test(out.reply ?? "")))) return;
+  if (!state.telegram?.chat || (push && !push.sched && !(out.error || out.submit || OPTS.test(out.reply ?? "")))) return;
   const what = !push ? `You asked: “${ask.slice(0, 300)}${ask.length > 300 ? "…" : ""}”` : push.sched ? "Scheduled run" : push.replyTo ? "Another user's agent wrote" : "The app wrote";
   const go = () => tgReply(out, `${out.error ? "⚠" : "✓"} ${what}${out.submit ? " · a form is waiting for your OK" : ""}\n\n`);
   if (!watched) return go();
