@@ -67,7 +67,8 @@ export function sprites({ sprites_api, sprites_token, beta }) {
         method,
         headers: { Authorization: `Bearer ${sprites_token}`, ...B, ...(body ? { "Content-Type": "application/json" } : {}) },
         body: body ? JSON.stringify(body) : undefined,
-      }),
+        signal: AbortSignal.timeout(30e3), // a hung call fails the step (the bar shows Retry) instead of outliving the request and its lock
+      }).catch((e) => Promise.reject(e.name === "TimeoutError" ? new Error(`Sprites didn't answer ${method} ${path.split("?")[0]} in 30 s. Try again.`) : e)),
       `sprites ${method} ${path}`,
     );
   return {
