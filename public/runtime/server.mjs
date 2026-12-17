@@ -594,10 +594,11 @@ function runTurn(text, images, send, push, yes) {
         if (ctx > 300_000) stop("Stopped: the conversation passed 300k tokens.");
         for (const b of ev.message?.content ?? []) {
           if (b.type !== "tool_use") continue;
-          const [, srv, tool] = /^mcp__(.+?)__(.+)$/.exec(b.name) ?? [, MCP, b.name];
-          const name = srv === MCP || srv === "anymcp" ? tool : srv === "browser" ? `Browser: ${tool.replace(/^browser_/, "")}` : `${X.mcps[srv]?.title ?? srv}: ${tool}`; // an extra tool: "Notion: search"
+          const [, srv, tool] = /^mcp__(.+?)__(.+)$/.exec(b.name) ?? [, "", b.name]; // "": Claude Code's own (ToolSearch, Read, WebFetch…)
+          const name = !srv || srv === MCP || srv === "anymcp" ? tool : srv === "browser" ? `Browser: ${tool.replace(/^browser_/, "")}` : `${X.mcps[srv]?.title ?? srv}: ${tool}`; // an extra tool: "Notion: search"
           names.set(b.id, srv === MCP || srv === "anymcp" ? name : null); // only the app's own writes fire "changed"
-          if (!names.get(b.id)) extra.set(b.id, { name, srv, tool });
+          if (!srv) { if (["Bash", "Edit", "Write"].includes(tool)) extra.set(b.id, { name, srv, tool }); } // the shell's writes count as done without asking; its reads and lookups don't
+          else if (!names.get(b.id)) extra.set(b.id, { name, srv, tool });
           inputs.set(b.id, b.input);
           tools.push(name);
           send({ type: "tool", name });
