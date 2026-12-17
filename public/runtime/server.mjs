@@ -785,15 +785,18 @@ function tgReply(out, head = out.error ? "⚠ " : "") { // a trailing options bl
 // A turn that didn't start in Telegram, after AK spec 41: the user's own (and their own Claude's) always, automatic ones
 // (schedules, the app's messages, other agents') only when they need the user or acted: failed, changed or sent something, or ask for a
 // pick. No tab watching: now; one was: in 2 min, unless the user wrote again by then (they saw it).
+let tgWaits = 0; // pings waiting out their 2 min
 function notifyTg(out, push, ask, watched, did) {
   if (!state.telegram?.chat || (push && !did && !(out.error || out.submit || OPTS.test(out.reply ?? "")))) return;
   const what = !push ? `You asked: “${ask.slice(0, 300)}${ask.length > 300 ? "…" : ""}”` : push.sched ? "Scheduled run" : push.replyTo ? "Another user's agent wrote" : "The app wrote";
   const go = () => tgReply(out, `${out.error ? "⚠" : "✓"} ${what}${out.submit ? " · a form is waiting for your OK" : ""}\n\n`);
   if (!watched) return go();
   const at = Date.now();
-  // The Sprite may pause after the turn, so the timer can fire only at the next wake, often the user's own next message,
-  // handled after overdue timers. Fired late, look again in 10 s, once that message has counted (as AK's d6d6a4a).
-  const wait = (ms) => { const due = Date.now() + ms; setTimeout(() => Date.now() > due + 5e3 ? wait(10e3) : state.history.some((h) => h.role === "user" && h.ts > at && (!h.from || h.from.startsWith("You"))) || go(), ms).unref(); };
+  // /health says busy meanwhile, so the bar's awake session keeps the Sprite up for the 2 min. If it paused anyway, the timer fires
+  // at the next wake, often the user's own next message: look again in 10 s, once that message has counted (as AK's d6d6a4a),
+  // and only a message written within the 2 min means they saw the reply.
+  tgWaits++;
+  const wait = (ms) => { const due = Date.now() + ms; setTimeout(() => Date.now() > due + 5e3 ? wait(10e3) : (tgWaits--, state.history.some((h) => h.role === "user" && h.ts > at && h.ts <= at + 120e3 && (!h.from || h.from.startsWith("You"))) || go()), ms).unref(); };
   wait(120e3);
 }
 async function telegramUpdate(u) { // awaited before Telegram's 200: once no request is open the Sprite pauses and work left after it freezes
@@ -842,7 +845,7 @@ http
     }
     if (req.method === "OPTIONS") return res.writeHead(204).end();
     const url = new URL(req.url, "http://x");
-    if (url.pathname === "/health") return json(res, 200, { ok: true, busy: busy() });
+    if (url.pathname === "/health") return json(res, 200, { ok: true, busy: busy() || tgWaits > 0 }); // busy keeps the awake session (and the Sprite) up, and holds off auto-updates
     // A photo: open, gated only by its unguessable name (an <img> can't send the token), as Agent Keyboard's assets.
     const photo = req.method === "GET" && /^\/photos\/([a-f0-9-]{36}\.(jpg|png|gif|webp))$/.exec(url.pathname);
     if (photo) {
