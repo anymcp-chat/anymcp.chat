@@ -608,7 +608,7 @@ function runTurn(text, images, send, push, yes) {
       } else if (ev.type === "user") {
         for (const b of ev.message?.content ?? []) {
           const name = b.type === "tool_result" && names.get(b.tool_use_id), x = b.type === "tool_result" && extra.get(b.tool_use_id);
-          if (x && push && !b.is_error && !X.mcps[x.srv]?.reads?.includes(x.tool)) did.push(x.name); // an extra tool's write, without asking
+          if (x && push && !b.is_error && !X.mcps[x.srv]?.reads?.includes(x.tool) && !/^(search|list|get|read|fetch|find|query|lookup)/i.test(x.tool)) did.push(x.name); // an extra tool's write, without asking (a pasted or unannotated search_threads isn't one)
           const shot = x?.srv === "browser" && x.tool === "ask_to_submit" && !b.is_error && /screenshot ([a-f0-9-]{36}\.jpg)/.exec(JSON.stringify(b.content))?.[1];
           if (shot) { const a = inputs.get(b.tool_use_id) ?? {}; submit = { shot: `/photos/${shot}`, answers: (Array.isArray(a.answers) ? a.answers : []).slice(0, 60).map((q) => ({ question: String(q?.question ?? "").slice(0, 500), answer: String(q?.answer ?? "").slice(0, 4000) })), ...(typeof a.url === "string" && /^https?:\/\//.test(a.url) && { url: a.url.slice(0, 2000) }) }; }
           if (name && !b.is_error && !readOnly.has(name)) send({ type: "changed", tool: name });
