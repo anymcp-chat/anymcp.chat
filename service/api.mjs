@@ -383,7 +383,7 @@ async function act(env, k, agent, action, ended = false) {
     // The app's Claude connector is shared by its Sprites: it goes with the last one. Agent Keyboard's connection stays.
     if (agent.source !== "ak" && !agent.hosted && agent.connection && !(await s.list("anymcp-")).some((x) => isApps(agent.tenant, x.name) && x.name !== agent.sprite))
       await s.removeConnection(agent.connection).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
-    if (agent.telegram) await s.removeConnection(agent.telegram).catch(() => {});
+    for (const x of [agent.telegram, agent.tgFiles]) if (x) await s.removeConnection(x).catch(() => {});
     await put(env, "agents", k, null);
   } else throw Object.assign(new Error("unknown action"), { code: 400 });
 }
@@ -592,26 +592,33 @@ async function telegram(req, env, t, tenant) {
 // Connect (c.token, c.owner) or disconnect (c.token null): the app's POST /api/telegram, or the bar's Disconnect.
 async function setTelegram(env, tenant, k, agent, c) {
   const s = sprites(await creds(agent));
-  let tg = null, conn = null;
+  let tg = null, conn = null, files = null;
   if (c.token) {
     const call = (m, b) => fetch(TG + c.token + "/" + m, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b ?? {}), signal: AbortSignal.timeout(10e3) }).then((r) => r.json()).catch(() => ({}));
     const me = await call("getMe");
     if (!me.ok) return [400, { error: "Telegram didn't accept that token." }];
     const secret = hex(24);
-    conn = (await s.createConnection({ name: `telegram-${agent.sprite}-${hex(3)}`, base_api_url: TG + c.token, access_token: "unused", auth_method: "header", auth_header_prefix: "Bearer" })).id;
+    // Two connectors, both only for this Sprite: the Bot API, and its file downloads (under /file/bot<token>/), as AK Cloud 68fd07b.
+    const make = async (base) => {
+      const id = (await s.createConnection({ name: `telegram-${agent.sprite}-${hex(3)}`, base_api_url: base, access_token: "unused", auth_method: "header", auth_header_prefix: "Bearer" })).id;
+      await (agent.hosted ? s.setLabels(id, [agent.sprite]) : s.setPolicy(id, agent.sprite)).catch((e) => s.removeConnection(id).catch(() => {}).then(() => Promise.reject(e)));
+      return id;
+    };
+    const gw = async (id) => agent.hosted ? `http://sprite.internal/v1/gateway/custom_api/${id}` : await s.gateway(id);
+    conn = await make(TG + c.token);
     try {
-      await (agent.hosted ? s.setLabels(conn, [agent.sprite]) : s.setPolicy(conn, agent.sprite));
+      files = await make("https://api.telegram.org/file/bot" + c.token);
       if (!(await call("setWebhook", { url: `${agent.url}/telegram`, secret_token: secret, allowed_updates: ["message", "callback_query"] })).ok) throw new Error("setWebhook failed");
     } catch (e) {
-      await s.removeConnection(conn).catch(() => {});
+      for (const x of [conn, files]) if (x) await s.removeConnection(x).catch(() => {});
       console.error("telegram:", tenant, e.message);
       return [502, { error: "Couldn't connect the bot. Try again." }];
     }
-    tg = { api: agent.hosted ? `http://sprite.internal/v1/gateway/custom_api/${conn}` : await s.gateway(conn), owner: c.owner, bot: me.result.username, secret };
+    tg = { api: await gw(conn), files: await gw(files), owner: c.owner, bot: me.result.username, secret };
   }
   const code = await deliver(env, agent, { kind: "telegram", telegram: tg, run: false }); // a disconnect: the runtime deletes the webhook through the old connector first
   if (code !== "200") {
-    if (conn) await s.removeConnection(conn).catch(() => {});
+    for (const x of [conn, files]) if (x) await s.removeConnection(x).catch(() => {});
     console.error("telegram unreachable:", tenant, code);
     return [502, { error: "The user's agent isn't answering. Try again.", code }];
   }
@@ -619,8 +626,8 @@ async function setTelegram(env, tenant, k, agent, c) {
   else {
     try {
       const a = await get(env, "agents", k);
-      if (a?.telegram && a.telegram !== conn) await s.removeConnection(a.telegram).catch(() => {});
-      if (a) await put(env, "agents", k, { ...a, telegram: conn, tgBot: tg?.bot });
+      for (const x of [a?.telegram, a?.tgFiles]) if (x && x !== conn && x !== files) await s.removeConnection(x).catch(() => {});
+      if (a) await put(env, "agents", k, { ...a, telegram: conn, tgFiles: files, tgBot: tg?.bot });
     } finally { await unlock(env, k); }
   }
   return [200, tg ? { connected: true, bot: tg.bot } : { disconnected: true }];

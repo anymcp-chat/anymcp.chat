@@ -758,7 +758,7 @@ function agentMessage(m, res) {
 // state.telegram: { api (its Sprites connector, which holds the token), owner (their Telegram id), bot, secret (the
 // webhook's), chat (set by /start), seen (recent update ids: Telegram resends one it got no 200 for) }.
 // Only the owner's private chat counts; their words are theirs, as typed in the bar (a Yes counts). service/tla/TelegramSend.tla.
-const tg = (method, body = {}) => fetch(`${state.telegram.api}/${method}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(15e3) })
+const tg = (method, body = {}, form = body instanceof FormData) => fetch(`${state.telegram.api}/${method}`, { method: "POST", ...(form ? { body } : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), signal: AbortSignal.timeout(form ? 60e3 : 15e3) })
   .then((r) => r.json()).catch((e) => ({ ok: false, description: e.message }));
 // The reply's Markdown as Telegram HTML (bold, code, links, headings, bullets), as Agent Keyboard's tgHtml: every tag in pairs, so it parses.
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -780,7 +780,31 @@ const OPTS = /```options[ \t]*\n([\s\S]*?)```\s*$/;
 function tgReply(out, head = out.error ? "⚠ " : "") { // a trailing options block becomes buttons (callback_data o<i>)
   const m = OPTS.exec(out.reply ?? "");
   const opts = m ? m[1].split("\n").map((o) => o.replace(/^\s*[-*]\s+/, "").trim()).filter(Boolean).slice(0, 20) : [];
-  return say(head + (out.error ?? (m ? out.reply.slice(0, m.index) : out.reply ?? "")).trim(), opts.length ? { reply_markup: { inline_keyboard: opts.map((o, i) => [{ text: o.slice(0, 200), callback_data: `o${i}` }]) } } : {});
+  return say(head + (out.error ?? (m ? out.reply.slice(0, m.index) : out.reply ?? "")).trim(), opts.length ? { reply_markup: { inline_keyboard: opts.map((o, i) => [{ text: o.slice(0, 200), callback_data: `o${i}` }]) } } : {})
+    .then(() => out.submit?.shot && sendShot(out.submit.shot));
+}
+// The image the turn showed in the bar (a form's screenshot) follows its message as a photo.
+async function sendShot(shot) {
+  const f = new FormData();
+  f.set("chat_id", String(state.telegram.chat));
+  try { f.set("photo", new Blob([fs.readFileSync(path.join(PHOTOS, path.basename(shot)))]), "form.jpg"); } catch { return; }
+  const r = await tg("sendPhoto", f);
+  if (!r.ok) console.error("telegram photo:", r.description);
+}
+// A photo or file sent to the bot, as the bar's attachments (same types and size); a string says why not.
+const TG_TYPES = /^(image\/(jpeg|png|gif|webp)|application\/pdf|text\/plain)$/;
+async function tgFile(msg) {
+  const d = msg.document, type = d ? d.mime_type : "image/jpeg", file = d ?? msg.photo.at(-1); // a photo comes in several sizes, the largest last
+  if (!TG_TYPES.test(type ?? "")) return "Only photos, PDFs and text files for now.";
+  const max = type.startsWith("image/") ? 3.7e6 : 5e6; // Claude takes images up to 5 MB as base64
+  if ((file.file_size ?? 0) > max) return `That file is too big (${max / 1e6} MB at most).`;
+  if (!state.telegram.files) return "To send photos and files, connect Telegram again (it was set up before they worked).";
+  const f = await tg("getFile", { file_id: file.file_id });
+  const r = f.ok && f.result.file_path && await fetch(`${state.telegram.files}/${f.result.file_path}`, { signal: AbortSignal.timeout(60e3) }).catch(() => null);
+  const buf = r?.ok && Buffer.from(await r.arrayBuffer());
+  if (!buf) return console.error("telegram file:", f.description ?? r?.status), "Couldn't fetch that file from Telegram. Try again in a minute.";
+  if (buf.length > max) return `That file is too big (${max / 1e6} MB at most).`;
+  return { type, data: buf.toString("base64"), ...(d && { name: String(d.file_name || "attachment").slice(0, 200) }) };
 }
 // A turn that didn't start in Telegram, after AK spec 41: the user's own (and their own Claude's) always, automatic ones
 // (schedules, the app's messages, other agents') only when they need the user or acted: failed, changed or sent something, or ask for a
@@ -804,26 +828,29 @@ async function telegramUpdate(u) { // awaited before Telegram's 200: once no req
   if (!t || !Number.isSafeInteger(u.update_id) || from?.id !== t.owner || msg?.chat?.type !== "private") return;
   if ((t.seen ??= []).includes(u.update_id)) return; // a resend
   t.seen = [...t.seen, u.update_id].slice(-50);
-  let text = q ? null : String(msg.text ?? "").trim();
+  let text = q ? null : String(msg.text ?? msg.caption ?? "").trim();
+  const file = !q && (msg.document || msg.photo?.length);
   if (q) {
     await tg("answerCallbackQuery", { callback_query_id: q.id });
     text = msg.reply_markup?.inline_keyboard?.flat()[Number(/^o(\d{1,2})$/.exec(q.data ?? "")?.[1] ?? -1)]?.text;
   }
   if (/^\/start\b/.test(text ?? "")) t.chat = msg.chat.id;
   save();
-  if (!text || t.chat !== msg.chat.id) return;
+  if ((!text && !file) || t.chat !== msg.chat.id) return;
   if (/^\/start\b/.test(text)) return say("Connected. I'll answer you here. Reply to talk to me; /stop to stop.");
   if (/^\/stop\b/.test(text)) return say("Stopped. Send /start to turn me back on.").then(() => ((t.chat = null), save()));
   if (q) await Promise.all([tg("editMessageReplyMarkup", { chat_id: msg.chat.id, message_id: msg.message_id }), say(`→ ${text}`)]);
   text = text.slice(0, 8000);
+  const images = [];
+  if (file) { const a = await tgFile(msg); if (typeof a === "string") return say(a); images.push(a); }
   await awake(); // the service keeps the Sprite up until the turn ends; then idle or queue, in one tick
   if (busy()) { // after the running turn, in the bar's queue (state.pending); the same 10 at most
     if ((state.pending ?? []).filter((m) => m.kind === "user").length >= 10) return say("Too many messages waiting. Try again in a bit.");
-    (state.pending ??= []).push({ kind: "user", text, images: [], tg: true });
+    (state.pending ??= []).push({ kind: "user", text, images, tg: true });
     save();
     return say("I'm still on something: I'll take this next.");
   }
-  userTurn(text, [], undefined, true);
+  userTurn(text, images, undefined, true);
 }
 
 // ---- HTTP ----
