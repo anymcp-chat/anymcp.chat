@@ -410,7 +410,8 @@ function scheduledTurn(id) {
   save();
   const framed = `A scheduled run your user set up (they aren't here now):\n\n${s.prompt}\n\n` +
     "Do it as they asked, with their tools as they've set them. Anything that needs their \"Yes\" you only prepare, ending with the usual options card so they can approve it later. " +
-    "Your reply waits for them in this chat: start by saying plainly what you did without asking (or that you did nothing without asking), then what needs them.";
+    "Your reply waits for them in this chat: start by saying plainly what you did without asking (or that you did nothing without asking), then what needs them. " +
+    "After everything (even an options card), end with one line: `notify: yes` if you changed, drafted or sent anything, or found something they'd want to hear about now; else `notify: no` (it's removed; yes also pings their Telegram).";
   return startJob(framed, [], { auto: X.bypass ? CONFIRM : [], act: true, sched: true }).catch((e) => console.error("scheduled turn:", e));
 }
 
@@ -608,7 +609,7 @@ function runTurn(text, images, send, push, yes) {
       } else if (ev.type === "user") {
         for (const b of ev.message?.content ?? []) {
           const name = b.type === "tool_result" && names.get(b.tool_use_id), x = b.type === "tool_result" && extra.get(b.tool_use_id);
-          if (x && push && !b.is_error && !X.mcps[x.srv]?.reads?.includes(x.tool) && !/^(search|list|get|read|fetch|find|query|lookup)/i.test(x.tool)) did.push(x.name); // an extra tool's write, without asking (a pasted or unannotated search_threads isn't one)
+          if (x && push && !b.is_error && !X.mcps[x.srv]?.reads?.includes(x.tool)) did.push(x.name); // an extra tool's write, without asking
           const shot = x?.srv === "browser" && x.tool === "ask_to_submit" && !b.is_error && /screenshot ([a-f0-9-]{36}\.jpg)/.exec(JSON.stringify(b.content))?.[1];
           if (shot) { const a = inputs.get(b.tool_use_id) ?? {}; submit = { shot: `/photos/${shot}`, answers: (Array.isArray(a.answers) ? a.answers : []).slice(0, 60).map((q) => ({ question: String(q?.question ?? "").slice(0, 500), answer: String(q?.answer ?? "").slice(0, 4000) })), ...(typeof a.url === "string" && /^https?:\/\//.test(a.url) && { url: a.url.slice(0, 2000) }) }; }
           if (name && !b.is_error && !readOnly.has(name)) send({ type: "changed", tool: name });
@@ -685,6 +686,9 @@ async function startJob(text, images, push, tg) {
   cancelled = false;
   const send = (f) => (j.frames.push(f), j.subs.forEach((r) => frame(r, f)));
   const out = await turn(text, images, send, push);
+  // A scheduled run says itself whether it's worth a ping (its last line, stripped); without that line, any extra tool's call counts.
+  const flag = push?.sched && /\n*[ \t]*`?notify:\s*(yes|no)`?\W*$/i.exec(out.reply ?? "");
+  if (flag) out.reply = out.reply.slice(0, flag.index);
   // What a pushed message did without asking, from the tool results, not the agent's word: the bar shows it under the reply.
   const auto = [...new Set([...j.frames.filter((f) => f.type === "changed" && push?.auto.includes(f.tool)).map((f) => f.tool), ...(out.did ?? [])])];
   state.history.push({ role: "assistant", text: out.reply ?? "", tools: out.tools, error: out.error, ...(auto.length && { auto }), ...(out.sent && { sent: out.sent }), ...(out.submit && { submit: out.submit }), ts: Date.now() });
@@ -694,7 +698,7 @@ async function startJob(text, images, push, tg) {
   send(out.error ? { type: "error", error: out.error, ...(out.out && { out: true }) } : { type: "done", text: out.reply, ...(out.submit && { submit: out.submit }) });
   j.subs.forEach((r) => r.end());
   if (tg) await tgReply(out);
-  else await notifyTg(out, push, ask, watched, j.frames.some((f) => f.type === "changed") || !!out.did || !!out.sent); // before next(): the Sprite may pause once the turn ends
+  else await notifyTg(out, push, ask, watched, j.frames.some((f) => f.type === "changed") || !!out.sent || (flag ? /yes/i.test(flag[1]) : !!out.did)); // before next(): the Sprite may pause once the turn ends
   // The turn finishes (and lands in history) even if every page went away.
   next();
 }
