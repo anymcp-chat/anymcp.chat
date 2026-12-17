@@ -762,10 +762,11 @@ const tg = (method, body = {}) => fetch(`${state.telegram.api}/${method}`, { met
   .then((r) => r.json()).catch((e) => ({ ok: false, description: e.message }));
 // The reply's Markdown as Telegram HTML (bold, code, links, headings, bullets), as Agent Keyboard's tgHtml: every tag in pairs, so it parses.
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-const tgHtml = (md) => md.split(/(```[\s\S]*?```|`[^`\n]+`)/).map((p, i) => i % 2
-  ? p.startsWith("```") ? `<pre>${esc(p.replace(/^```[^\n]*\n?/, "").replace(/\n?```$/, ""))}</pre>` : `<code>${esc(p.slice(1, -1))}</code>`
-  : esc(p).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2">$1</a>')
-    .replace(/^#{1,6} +(.+)$/gm, "<b>$1</b>").replace(/^(\s*)[-*] /gm, "$1• ")).join("");
+// Inline code is set aside first, so **`abc123` text** stays one bold run.
+const tgHtml = (md) => md.split(/(```[\s\S]*?```)/).map((p, i, _, c = []) => i % 2
+  ? `<pre>${esc(p.replace(/^```[^\n]*\n?/, "").replace(/\n?```$/, ""))}</pre>`
+  : esc(p.replace(/`([^`\n]+)`/g, (_, x) => `\0${c.push(x) - 1}\0`)).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2">$1</a>')
+    .replace(/^#{1,6} +(.+)$/gm, "<b>$1</b>").replace(/^(\s*)[-*] /gm, "$1• ").replace(/\0(\d+)\0/g, (_, n) => `<code>${esc(c[n])}</code>`)).join("");
 const say = async (text, extra) => { // as HTML; the plain text if Telegram can't parse it
   if (!state.telegram?.chat) return;
   const body = { chat_id: state.telegram.chat, link_preview_options: { is_disabled: true }, ...extra }, t = text.slice(0, 4096) || "(no reply)";
