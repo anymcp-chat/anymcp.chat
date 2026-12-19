@@ -772,9 +772,9 @@
           const c = centre(), s = Math.min(5, Math.max(1, (g.s * Math.hypot(a.x - b.x, a.y - b.y)) / g.d));
           lbZoom(s, m.x - c.x - (s / g.s) * (g.mx - c.x - g.x), m.y - c.y - (s / g.s) * (g.my - c.y - g.y));
         } else if (lbS > 1) lbZoom(lbS, g.x + m.x - g.mx, g.y + m.y - g.my);
-        else if (!multi && moved && m.y - g.my > Math.abs(m.x - g.mx)) { // a swipe down follows the finger and fades, to close
+        else if (!multi && moved && Math.abs(m.y - g.my) > Math.abs(m.x - g.mx)) { // a swipe up or down follows the finger and fades, to close
           lbImg.style.transform = `translateY(${m.y - g.my}px)`;
-          lightbox.style.opacity = Math.max(0.3, 1 - (m.y - g.my) / 400);
+          lightbox.style.opacity = Math.max(0.3, 1 - Math.abs(m.y - g.my) / 400);
         } else if (!multi && moved) lbImg.style.transform = `translateX(${m.x - g.mx}px)`; // a swipe follows the finger
       });
       const up = (e) => {
@@ -783,7 +783,7 @@
         if (lbS <= 1.05) lbZoom(1, 0, 0);
         const swipe = !multi && lbS === 1 && e.type === "pointerup" ? e.clientX - g.mx : 0;
         if (Math.abs(swipe) > 50 && Math.abs(swipe) > Math.abs(e.clientY - g.my)) return lbStep(swipe < 0 ? 1 : -1);
-        if (!multi && lbS === 1 && e.type === "pointerup" && e.clientY - g.my > 80 && e.clientY - g.my > Math.abs(swipe)) return show(lightbox, false);
+        if (!multi && lbS === 1 && e.type === "pointerup" && Math.abs(e.clientY - g.my) > 80 && Math.abs(e.clientY - g.my) > Math.abs(swipe)) return show(lightbox, false);
         if (moved || e.type === "pointercancel") return;
         const now = Date.now();
         clearTimeout(tapTimer);
