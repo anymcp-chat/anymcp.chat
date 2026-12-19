@@ -611,7 +611,7 @@
       toolsView.append(l("p", "ak-tools-p", (x) => (x.textContent = "Skills are instructions your agent follows. Only add ones you trust.")));
     }
     // Home connection: the Browser through the user's own computer (a Tailscale exit node), which LinkedIn needs.
-    if (tools.browser && tools.browser.rule !== "block") {
+    if (tools.browser && tools.browser.rule !== "block" && tools.browser.home !== false) {
       toolsView.append(h("Home connection"));
       const form = (fields, label, fn) => l("form", "ak-tools-url", (f) => {
         f.append(...fields, l("button", "ak-icon-btn ak-send", (b) => ((b.type = "submit"), b.append(icon("arrow-up")), b.setAttribute("aria-label", label), (b.disabled = !!pendingAct))));

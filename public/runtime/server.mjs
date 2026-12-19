@@ -192,6 +192,7 @@ async function prep() {
     if (!m.auth?.dead && Date.now() - (m.listed ?? 0) > 600e3) await relist(m).catch((e) => e.status === 401 && ((m.auth ??= {}).dead = true)); // also one saved without sign-in: it now shows Sign in
   }
   for (const [n, k] of Object.entries(X.skills)) if (!allows(k.url, "skill")) delete X.skills[n];
+  if (X.egress && appTools().homeConnection === false) await tsc("logout").catch(() => {}), (X.egress = null); // the app turned the Home connection off
   if (X.egress && browserOn()) await egressUp(null, X.egress.exit).catch((e) => console.error("home connection:", e.message)); // after a restart; browser.mjs fails closed if it's down
   saveX(), syncSkills();
 }
@@ -270,7 +271,7 @@ const toolsInfo = () => ({
   web: X.web,
   shell: X.shell,
   model: X.model, modelDefault: E.MODEL || null,
-  ...(appTools().browser && { browser: { rule: X.browser, ready: browserReady(), egress: X.egress?.exit ?? null } }),
+  ...(appTools().browser && { browser: { rule: X.browser, ready: browserReady(), egress: X.egress?.exit ?? null, ...(appTools().homeConnection === false && { home: false }) } }),
   ...(appTools().self && { redirect: `${appTools().self.replace(/\/$/, "")}/oauth/callback` }), // for a tool that needs the user's own OAuth client
   mcps: Object.entries(X.mcps).map(([name, m]) => ({ name, title: m.title, url: m.url, rule: m.rule, ...(m.auth?.dead && { signIn: true }) })),
   skills: Object.entries(X.skills).map(([name, k]) => ({ name, description: k.description, url: k.url, on: !!k.on, text: k.text })),
@@ -305,6 +306,7 @@ async function setting(c, ask) {
   if (c.action === "connect") return connect(String(c.url ?? ""), c.title && String(c.title).slice(0, 40), c.rule, c.client);
   if (c.action === "egress") {
     if (!appTools().browser) throw new Error(`${E.SAAS_NAME || "This app"} doesn't offer the browser.`);
+    if (c.on && appTools().homeConnection === false) throw new Error(`${E.SAAS_NAME || "This app"} doesn't offer the home connection.`);
     stopBrowser(); // it starts again through the new route (or without LinkedIn)
     if (!c.on) return await tsc("logout").catch(() => {}), (X.egress = null), saveX(), { ok: true };
     const exit = String(c.exit ?? "").trim();

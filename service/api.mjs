@@ -46,6 +46,7 @@ async function fetchConfig(host) {
     ...(Array.isArray(c.pushAuto) && { pushAuto: c.pushAuto.filter((x) => typeof x === "string").slice(0, 50) }), // confirm tools a push may use, for users who allow it
     ...(c.agentMessages === true && { agentMessages: true }), // users' agents may message each other (POST /api/agent-message)
     ...(c.browser === true && { browser: true }), // users may turn on the Browser (Playwright on their Sprite, in their own chats and scheduled runs)
+    ...(c.browser === true && c.homeConnection === false && { homeConnection: false }), // no Home connection (Tailscale) for the Browser
     ...(c.schedules === false && { schedules: false }), // no scheduled runs (they call the app's MCP with nobody watching)
     ...(c.pushReplies === true && { pushReplies: true }), // replies to the user's own asks (POST /api/notify, kind "reply")
     ...(c.messageNudge === true && { messageNudge: true }), // the app carries messages itself and wakes the agent for each (POST /api/notify, kind "message")
@@ -323,7 +324,7 @@ const download = (env) => RUNTIME.map((f) => `curl -fsSL ${shq(`${base(env)}/run
 // Swap in a newer runtime when one is published, unless a turn is running. With the tenant: also the app's tools limit
 // and the Sprite's own URL (the extra tools' sign-in comes back to it), read by the runtime on each turn.
 // due: where the runtime reports its next scheduled run (POST /api/due, with this agent's key).
-const toolsJson = (t, url, due) => `mkdir -p ~/anymcp && printf %s ${shq(b64(JSON.stringify({ allow: t.tools ?? [], self: url, budgets: t.budgets ?? {}, ...(t.browser && { browser: true }), ...(t.studio && { studio: true }), ...(t.schedules === false ? { schedules: false } : due && { due }), ...(due && { awake: due }) })))} | base64 -d > ~/anymcp/tools.json`;
+const toolsJson = (t, url, due) => `mkdir -p ~/anymcp && printf %s ${shq(b64(JSON.stringify({ allow: t.tools ?? [], self: url, budgets: t.budgets ?? {}, ...(t.browser && { browser: true }), ...(t.homeConnection === false && { homeConnection: false }), ...(t.studio && { studio: true }), ...(t.schedules === false ? { schedules: false } : due && { due }), ...(due && { awake: due }) })))} | base64 -d > ~/anymcp/tools.json`;
 // Sprites 2 can drop a service it was told to keep (a Sprite resumed on a new host with only its http entry: the agent
 // 502s). Recreate anymcp as install does, unless an install is running (it recreates it itself). As AK Cloud's e3be197.
 const revive = `{ [ ! -x ~/anymcp-run.sh ] || tmux has-session -t anymcp-install 2>/dev/null || sprite-env services list | grep -q '"anymcp"' || ` +
