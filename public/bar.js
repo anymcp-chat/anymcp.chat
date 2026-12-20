@@ -166,10 +166,10 @@
           out.push(secretCard(key[1], key[2], body.find((x) => x.trim())?.trim()));
           continue;
         }
-        // ```signin: a sign-in link (one URL), opened as a popup so the sign-in page can close itself once approved.
-        const su = lang === "signin" && body.map((x) => x.trim()).find((x) => /^https?:\/\/[^\s"<>]+$/.test(x));
-        if (su) {
-          out.push(`<p><a class="ak-opt ak-signin" href="${su}" target="_blank" rel="noopener">Sign in to ${su.match(/^https?:\/\/([^/:?#]+)/)[1]}</a></p>`);
+        // ```signin: a sign-in link (the URL, then an optional button label), opened as a popup so the sign-in page can close itself once approved.
+        const [su, sl] = lang === "signin" ? body.map((x) => x.trim()).filter(Boolean) : [];
+        if (su && /^https?:\/\/[^\s"<>]+$/.test(su)) {
+          out.push(`<p><a class="ak-opt ak-signin" href="${su}" target="_blank" rel="noopener">${sl?.slice(0, 80) || `Sign in to ${su.match(/^https?:\/\/([^/:?#]+)/)[1]}`}</a></p>`);
           continue;
         }
         const opts = lang === "options" ? body.map((o) => o.replace(/^\s*[-*]\s+/, "").trim()).filter(Boolean) : [];
