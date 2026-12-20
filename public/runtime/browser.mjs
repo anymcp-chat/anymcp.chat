@@ -36,13 +36,15 @@ async function route() { // fail closed: never the cloud IP for a home-connectio
 const alive = () => fetch(`${CDP}/json/version`, { signal: AbortSignal.timeout(1000) }).then((r) => r.ok, () => false);
 let up = null; // a launch in progress, shared by parallel calls; checked again each call, as Chromium can die between them (the idle stop, a crash)
 const chrome = async () => (await alive()) || (up ??= (async () => {
-  const dir = fs.readdirSync(path.join(BR, "ms")).find((d) => d.startsWith("chromium_headless_shell-"));
+  const dir = fs.readdirSync(path.join(BR, "ms")).find((d) => d.startsWith("chromium_headless_shell-")), err = fs.openSync(path.join(BR, "chrome.log"), "w");
+  try { process.kill(-Number(fs.readFileSync(path.join(BR, "pid"), "utf8")), "SIGKILL"); } catch {} // a hung one would hold the port and profile
   const c = spawn(path.join(BR, "ms", dir, "chrome-headless-shell-linux64", "chrome-headless-shell"), ["--remote-debugging-port=9339", `--user-data-dir=${path.join(BR, "profile")}`, "--no-first-run",
-    EGRESS ? "--proxy-server=socks5://127.0.0.1:1055" : "--host-resolver-rules=MAP linkedin.com ~NOTFOUND, MAP *.linkedin.com ~NOTFOUND", "about:blank"], { detached: true, stdio: "ignore" });
-  c.unref();
+    EGRESS ? "--proxy-server=socks5://127.0.0.1:1055" : "--host-resolver-rules=MAP linkedin.com ~NOTFOUND, MAP *.linkedin.com ~NOTFOUND", "about:blank"], { detached: true, stdio: ["ignore", "ignore", err] });
+  c.unref(), fs.closeSync(err);
   fs.writeFileSync(path.join(BR, "pid"), String(c.pid)); // the runtime stops it after a long idle or when the Browser is turned off
   for (let i = 0; i < 50; i++) if (await alive()) return; else await new Promise((r) => setTimeout(r, 200));
-  throw new Error("The browser didn't start.");
+  const why = fs.readFileSync(path.join(BR, "chrome.log"), "utf8").split("\n").filter((l) => l && !/dbus|vaapi|bluez|DevTools/i.test(l)).pop();
+  throw new Error(`The browser didn't start${why ? `: ${why.slice(0, 300).replace(/\.$/, "")}` : ""}.`);
 })().finally(() => (up = null)));
 
 if (process.argv[2] === "login") { // stdin {email, password} or {code}; prints {state: "in" | "code" | "verify"}
