@@ -538,10 +538,10 @@ function closeLive(signal = "SIGTERM") {
   live = null;
 }
 
-// Past 150k tokens of context, or after an hour idle past 60k (its cache gone, every turn would re-read it all): the
+// Past 500k tokens of context, or after an hour idle past 60k (its cache gone, every turn would re-read it all): the
 // session is compacted in place (the CLI's /compact), so the agent keeps a summary of the whole chat. If that fails, a fresh
-// conversation that starts with the last few messages quoted. A turn stops past 300k, or at 20 identical tool calls in a row.
-const rotate = (u) => u && (u.ctx > 150_000 || (Date.now() - u.at > 3600e3 && u.ctx > 60_000));
+// conversation that starts with the last few messages quoted. A turn stops past 700k, or at 20 identical tool calls in a row.
+const rotate = (u) => u && (u.ctx > 500_000 || (Date.now() - u.at > 3600e3 && u.ctx > 60_000));
 // true once the CLI reports its compact_boundary ("Not enough messages to compact" succeeds without one).
 const compact = () => new Promise((resolve) => {
   const { MCP_TOKEN, ...env } = E;
@@ -593,7 +593,7 @@ function runTurn(text, images, send, push, yes) {
       else if (ev.type === "assistant") {
         const u = ev.message?.usage;
         if (u) ctx = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
-        if (ctx > 300_000) stop("Stopped: the conversation passed 300k tokens.");
+        if (ctx > 700_000) stop("Stopped: the conversation passed 700k tokens.");
         for (const b of ev.message?.content ?? []) {
           if (b.type !== "tool_use") continue;
           const [, srv, tool] = /^mcp__(.+?)__(.+)$/.exec(b.name) ?? [, "", b.name]; // "": Claude Code's own (ToolSearch, Read, WebFetch…)
