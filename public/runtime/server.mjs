@@ -271,6 +271,7 @@ const toolsInfo = () => ({
   web: X.web,
   shell: X.shell,
   model: X.model, modelDefault: E.MODEL || null,
+  context: limits(), // tokens: summarise the chat past this, stop a turn past that
   ...(appTools().browser && { browser: { rule: X.browser, ready: browserReady(), egress: X.egress?.exit ?? null, ...(appTools().homeConnection === false && { home: false }) } }),
   ...(appTools().self && { redirect: `${appTools().self.replace(/\/$/, "")}/oauth/callback` }), // for a tool that needs the user's own OAuth client
   mcps: Object.entries(X.mcps).map(([name, m]) => ({ name, title: m.title, url: m.url, rule: m.rule, ...(m.auth?.dead && { signIn: true }) })),
@@ -284,7 +285,7 @@ const toolsInfo = () => ({
 async function setting(c, ask) {
   if (c.name === "browser" && !appTools().browser) throw new Error(`${E.SAAS_NAME || "This app"} doesn't offer the browser.`);
   const m = c.name === "web" ? { rule: X.web } : c.name === "browser" ? { rule: X.browser } : c.name === "shell" ? { rule: X.shell } : X.mcps[c.name];
-  const looser = c.action === "connect" || (c.action === "bypass" && c.on) || (c.action === "rule" && m && RANK[c.rule] > RANK[m.rule]) || (c.action === "skill" && c.on) || c.action === "schedule_add" || (c.action === "schedule" && c.on) || c.action === "budget" || c.action === "model"; // a cap or a model, up or down: always the user's call
+  const looser = c.action === "connect" || (c.action === "bypass" && c.on) || (c.action === "rule" && m && RANK[c.rule] > RANK[m.rule]) || (c.action === "skill" && c.on) || c.action === "schedule_add" || (c.action === "schedule" && c.on) || c.action === "budget" || c.action === "model" || c.action === "context"; // a cap or a model, up or down: always the user's call
   if (ask && looser && !ask.confirmed.includes("settings")) throw new Error('That needs the user\'s Yes: first ask them with an options block whose first line starts with "Yes, " and ends with "(settings)" (e.g. "Yes, allow Calendar without asking (settings)") and second line is "No", then do it after their Yes.');
   if (c.action === "list") return { ok: true };
   // Skills: added (or updated) switched off, so the user reads it first; switching one on loosens.
@@ -323,6 +324,14 @@ async function setting(c, ask) {
     if (SESSION_USD) throw new Error(`On ${E.SAAS_NAME || "the app"}'s Claude, the agent runs on its model. With your own Claude you can pick one.`);
     if (!["", "opus", "sonnet", "haiku"].includes(c.model)) throw new Error('Give model: "opus", "sonnet", "haiku" or "" for the default.'); // missing: an error, not a silent reset to the default
     return (X.model = c.model), saveX(), { ok: true };
+  }
+  if (c.action === "context") { // when the chat is summarised and a turn stops, in tokens; "default" or missing: the default
+    const n = (v) => (v === undefined || v === "default" ? undefined : Math.round(Number(v)));
+    const x = { ...X.context, ...(c.summarise !== undefined && { summarise: n(c.summarise) }), ...(c.stop !== undefined && { stop: n(c.stop) }) };
+    for (const k of ["summarise", "stop"]) if (x[k] === undefined) delete x[k];
+    const l = { summarise: 500_000, stop: 700_000, ...x };
+    if (!(l.summarise >= 50_000 && l.summarise <= 900_000 && l.stop >= 100_000 && l.stop <= 1_000_000 && l.stop > l.summarise)) throw new Error("summarise is 50000 to 900000 tokens, stop 100000 to 1000000, and stop must be above summarise.");
+    return (X.context = x), saveX(), { ok: true };
   }
   if (c.action === "budget") {
     if (!Object.hasOwn(BUDGETS, c.kind)) throw new Error("kind is chat, app, people or schedule.");
@@ -538,10 +547,11 @@ function closeLive(signal = "SIGTERM") {
   live = null;
 }
 
-// Past 500k tokens of context, or after an hour idle past 60k (its cache gone, every turn would re-read it all): the
+// Past 500k tokens of context (the user's X.context.summarise), or after an hour idle past 60k (its cache gone, every turn would re-read it all): the
 // session is compacted in place (the CLI's /compact), so the agent keeps a summary of the whole chat. If that fails, a fresh
-// conversation that starts with the last few messages quoted. A turn stops past 700k, or at 20 identical tool calls in a row.
-const rotate = (u) => u && (u.ctx > 500_000 || (Date.now() - u.at > 3600e3 && u.ctx > 60_000));
+// conversation that starts with the last few messages quoted. A turn stops past 700k (X.context.stop), or at 20 identical tool calls in a row.
+const limits = () => ({ summarise: 500_000, stop: 700_000, ...X.context });
+const rotate = (u) => u && (u.ctx > limits().summarise || (Date.now() - u.at > 3600e3 && u.ctx > 60_000));
 // true once the CLI reports its compact_boundary ("Not enough messages to compact" succeeds without one).
 const compact = () => new Promise((resolve) => {
   const { MCP_TOKEN, ...env } = E;
@@ -593,7 +603,7 @@ function runTurn(text, images, send, push, yes) {
       else if (ev.type === "assistant") {
         const u = ev.message?.usage;
         if (u) ctx = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
-        if (ctx > 700_000) stop("Stopped: the conversation passed 700k tokens.");
+        if (ctx > limits().stop) stop(`Stopped: the conversation passed ${limits().stop / 1000}k tokens.`);
         for (const b of ev.message?.content ?? []) {
           if (b.type !== "tool_use") continue;
           const [, srv, tool] = /^mcp__(.+?)__(.+)$/.exec(b.name) ?? [, "", b.name]; // "": Claude Code's own (ToolSearch, Read, WebFetch…)
