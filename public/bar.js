@@ -1610,9 +1610,12 @@
   // Reads the turn's SSE frames into job until its end frame (done/error), which it returns; null if the stream dropped.
   async function consume(r) {
     const rd = r.body.getReader(), dec = new TextDecoder();
-    let buf = "";
+    let buf = "", t;
     for (;;) {
-      const { done, value } = await rd.read();
+      // The agent pings every 15 s: 45 s of nothing is a dead connection (a phone that slept), which can hang forever: drop it and resync.
+      const x = await Promise.race([rd.read(), new Promise((r) => (t = setTimeout(r, 45e3)))]).finally(() => clearTimeout(t));
+      if (!x) return rd.cancel().catch(() => {}), null;
+      const { done, value } = x;
       if (done) break;
       buf += dec.decode(value, { stream: true });
       let i;
