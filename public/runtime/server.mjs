@@ -587,7 +587,7 @@ function runTurn(text, images, send, push, yes) {
   const replies = [];
   l.inject = (text, images) => (want++, l.c.stdin.write(JSON.stringify({ type: "user", message: { role: "user", content: content(text, images) } }) + "\n"));
   const names = new Map(), inputs = new Map(), extra = new Map(), tools = [], sent = [], did = [];
-  let submit = null; // the Browser's ask_to_submit: { shot, answers, url }, shown as a card with the reply
+  let submit = null, shown = []; // the Browser's ask_to_submit: { shot, answers, url }, shown as a card with the reply
   let repeat = "", repeats = 0, stopped = null, ctx = 0;
   return new Promise((resolve) => {
     const stop = (why) => ((stopped = why), l === live && closeLive("SIGKILL"));
@@ -625,7 +625,9 @@ function runTurn(text, images, send, push, yes) {
           if (x && push && !b.is_error && !X.mcps[x.srv]?.reads?.includes(x.tool)) did.push(x.name); // an extra tool's write, without asking
           const shot = x?.srv === "browser" && x.tool === "ask_to_submit" && !b.is_error && /screenshot ([a-f0-9-]{36}\.jpg)/.exec(JSON.stringify(b.content))?.[1];
           if (shot) { const a = inputs.get(b.tool_use_id) ?? {}; submit = { shot: `/photos/${shot}`, answers: (Array.isArray(a.answers) ? a.answers : []).slice(0, 60).map((q) => ({ question: String(q?.question ?? "").slice(0, 500), answer: String(q?.answer ?? "").slice(0, 4000) })), ...(typeof a.url === "string" && /^https?:\/\//.test(a.url) && { url: a.url.slice(0, 2000) }) }; }
-          if (name && !b.is_error && !readOnly.has(name)) send({ type: "changed", tool: name });
+          const pic = name === "show_image" && !b.is_error && /\/photos\/[a-f0-9-]{36}\.(jpg|png|gif|webp)/.exec(JSON.stringify(b.content))?.[0];
+          if (pic) shown.push(pic);
+          if (name && !pic && !b.is_error && !readOnly.has(name)) send({ type: "changed", tool: name });
           // A message that went out: quoted in the chat under the reply.
           if (!b.is_error && (name === "reply" || name === "message_agent")) sent.push({ to: name === "reply" ? push?.replyTo : String(inputs.get(b.tool_use_id)?.to ?? ""), text: String(inputs.get(b.tool_use_id)?.text ?? "").slice(0, 4000) });
         }
@@ -637,7 +639,7 @@ function runTurn(text, images, send, push, yes) {
         if (ev.type === "result") l.idleT = setTimeout(() => l === live && closeLive(), IDLE_MS);
         if (ctx) state.usage = { ctx, at: Date.now() };
         if (live === l && l.key !== plan(l.confirmed, l.push).key) closeLive(); // the user's tools changed during the turn
-        resolve({ result: ev.type === "result" ? ev : null, err: l.err, tools, sent, did, stopped, submit });
+        resolve({ result: ev.type === "result" ? ev : null, err: l.err, tools, sent, did, stopped, submit, shown });
       }
     };
     if (STUDIO) try { fs.mkdirSync(path.join(HOME, "studio"), { recursive: true, mode: 0o700 }), fs.writeFileSync(path.join(HOME, "studio", "turn"), String(Date.now())); } catch {} // the studio's critique rounds start over each turn
@@ -669,7 +671,7 @@ async function turn(text, images, send, push) {
     r = await runTurn(handoff(state.history.slice(0, -1)) + text, images, send, push, yes);
   }
   if (SESSION_USD && r.result) (state.spent = (state.spent ?? 0) + (r.result.total_cost_usd ?? 0)), (state.since ??= Date.now()), save();
-  const base = { tools: r.tools, ...(r.sent.length && { sent: r.sent }), ...(r.did.length && { did: r.did }), ...(r.submit && { submit: r.submit }) };
+  const base = { tools: r.tools, ...(r.sent.length && { sent: r.sent }), ...(r.did.length && { did: r.did }), ...(r.submit && { submit: r.submit }), ...(r.shown.length && { shown: r.shown }) };
   if (cancelled) return { ...base, error: "Stopped." };
   if (r.stopped) return { ...base, error: r.stopped };
   if (r.result?.subtype === "error_max_budget_usd" && SESSION_USD && left() < 0.25) return { ...base, error: OUT(), out: true };
@@ -705,11 +707,11 @@ async function startJob(text, images, push, tg) {
   if (flag) out.reply = out.reply.slice(0, flag.index);
   // What a pushed message did without asking, from the tool results, not the agent's word: the bar shows it under the reply.
   const auto = [...new Set([...j.frames.filter((f) => f.type === "changed" && push?.auto.includes(f.tool)).map((f) => f.tool), ...(out.did ?? [])])];
-  state.history.push({ role: "assistant", text: out.reply ?? "", tools: out.tools, error: out.error, ...(auto.length && { auto }), ...(out.sent && { sent: out.sent }), ...(out.submit && { submit: out.submit }), ts: Date.now() });
+  state.history.push({ role: "assistant", text: out.reply ?? "", tools: out.tools, error: out.error, ...(auto.length && { auto }), ...(out.sent && { sent: out.sent }), ...(out.submit && { submit: out.submit }), ...(out.shown && { shown: out.shown }), ts: Date.now() });
   save();
   j.done = true;
   const watched = [...j.subs].some((r) => !r.push), ask = state.history.at(-2)?.role === "user" ? state.history.at(-2).text : "";
-  send(out.error ? { type: "error", error: out.error, ...(out.out && { out: true }) } : { type: "done", text: out.reply, ...(out.submit && { submit: out.submit }) });
+  send(out.error ? { type: "error", error: out.error, ...(out.out && { out: true }) } : { type: "done", text: out.reply, ...(out.submit && { submit: out.submit }), ...(out.shown && { shown: out.shown }) });
   j.subs.forEach((r) => r.end());
   if (tg) await tgReply(out);
   else await notifyTg(out, push, ask, watched, j.frames.some((f) => f.type === "changed") || !!out.sent || /\?\W*$/.test(out.reply ?? "") || (push?.sched && flag ? /yes/i.test(flag[1]) : !!out.did)); // before next(): the Sprite may pause once the turn ends
@@ -795,13 +797,13 @@ function tgReply(out, head = out.error ? "⚠ " : "") { // a trailing options bl
   const m = OPTS.exec(out.reply ?? "");
   const opts = m ? m[1].split("\n").map((o) => o.replace(/^\s*[-*]\s+/, "").trim()).filter(Boolean).slice(0, 20) : [];
   return say(head + (out.error ?? (m ? out.reply.slice(0, m.index) : out.reply ?? "")).trim(), opts.length ? { reply_markup: { inline_keyboard: opts.map((o, i) => [{ text: o.slice(0, 200), callback_data: `o${i}` }]) } } : {})
-    .then(() => out.submit?.shot && sendShot(out.submit.shot));
+    .then(async () => { for (const s of [out.submit?.shot, ...(out.shown ?? [])].filter(Boolean)) await sendShot(s); });
 }
-// The image the turn showed in the bar (a form's screenshot) follows its message as a photo.
+// The images the turn showed in the bar (a form's screenshot, show_image's pictures) follow its message as photos.
 async function sendShot(shot) {
   const f = new FormData();
   f.set("chat_id", String(state.telegram.chat));
-  try { f.set("photo", new Blob([fs.readFileSync(path.join(PHOTOS, path.basename(shot)))]), "form.jpg"); } catch { return; }
+  try { f.set("photo", new Blob([fs.readFileSync(path.join(PHOTOS, path.basename(shot)))]), path.basename(shot)); } catch { return; }
   const r = await tg("sendPhoto", f);
   if (!r.ok) console.error("telegram photo:", r.description);
 }
