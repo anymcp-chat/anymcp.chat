@@ -722,6 +722,22 @@ async function startJob(text, images, push, tg) {
 function next() {
   const m = state.pending?.shift();
   if (m) save(), m.kind === "user" ? userTurn(m.text, m.images, m.id, m.tg) : m.kind === "schedule" ? scheduledTurn(m.id) : agentTurn(m);
+  else takeUpdate();
+}
+// A newer runtime the service downloaded during a turn (its page-load update only swaps when idle, else leaves it in app/new):
+// once idle, swap it in and exit; the service manager starts the new one (and a request would start it anyway).
+function takeUpdate() {
+  const A = path.dirname(new URL(import.meta.url).pathname), N = path.join(A, "new");
+  if (busy() || tgWaits) return;
+  try {
+    const fresh = fs.readdirSync(N).filter((f) => f.endsWith(".mjs"));
+    const t = (f) => fs.statSync(f).mtimeMs, mine = t(path.join(A, "server.mjs"));
+    if (fresh.some((f) => Date.now() - t(path.join(N, f)) < 30e3 || t(path.join(N, f)) < mine)) return; // still downloading, or older than an Update since
+    if (fresh.every((f) => fs.existsSync(path.join(A, f)) && fs.readFileSync(path.join(N, f)).equals(fs.readFileSync(path.join(A, f))))) return;
+    for (const f of fresh) fs.renameSync(path.join(N, f), path.join(A, f));
+  } catch { return; }
+  console.log("updated: restarting");
+  process.exit(1);
 }
 function userTurn(text, images, id, tg) {
   addUser(text, images, id, tg);
