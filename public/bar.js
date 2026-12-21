@@ -1035,7 +1035,10 @@
         setTimeout(() => (c.innerHTML = svg("copy", 14)), 1500);
       }, () => {});
     const si = e.target.closest?.(".ak-signin"), w = si && window.open(si.href, "signin", "popup,width=480,height=640");
-    if (si) return void (w && ((w.opener = null), e.preventDefault())); // blocked: the link opens a tab as usual
+    if (si) { // blocked: the link opens a tab as usual. Closed (signed in): the agent may have started its next turn, so follow it.
+      if (w) clearInterval(si.t), (w.opener = null), e.preventDefault(), (si.t = setInterval(() => w.closed && (clearInterval(si.t), !busy && loadConversation()), 1000));
+      return;
+    }
     const b = e.target.closest?.(".ak-opt");
     if (!b || b.disabled) return;
     if (b.classList.contains("ak-secret-save")) return void saveSecret(b.closest(".ak-secret"));

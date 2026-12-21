@@ -206,7 +206,7 @@ const prUrl = (u) => `${u.origin}/.well-known/oauth-protected-resource${u.pathna
 const gcal = (m) => URL.canParse(m.url) && new URL(m.url).hostname === "calendarmcp.googleapis.com"; // Google Calendar: the primary calendar only
 // The app's Google tools with the user's own client (Gmail, Calendar): one client and one sign-in for all of them.
 const googleOwn = (url) => { const a = appTools().allow, g = Array.isArray(a) ? a.filter((e) => e?.ownClient && URL.canParse(e.url) && /\.googleapis\.com$/.test(new URL(e.url).hostname)) : []; return g.some((e) => e.url === url) ? g : []; };
-async function connect(url, title, rule = "default", client) {
+async function connect(url, title, rule = "default", client, turn) {
   if (!/^https:\/\//.test(url ?? "") || !URL.canParse(url)) throw new Error("Give an https MCP URL.");
   if (!allows(url)) throw new Error(`${E.SAAS_NAME || "This app"} doesn't allow that tool${new URL(url).origin === new URL(E.MCP_URL).origin ? ": its tools are already yours here" : ""}.`);
   if (!(rule in RANK)) rule = "default";
@@ -239,7 +239,7 @@ async function connect(url, title, rule = "default", client) {
     if (!reg.client_id) throw new Error("That tool refused the sign-in registration.");
     const state = b64u(crypto.randomBytes(24)), verifier = b64u(crypto.randomBytes(32));
     for (const [k, v] of signIns) if (Date.now() - v.at > 600e3) signIns.delete(k);
-    signIns.set(state, { name, title: title || name, url, rule: X.mcps[old]?.rule ?? rule, meta, client: reg.client_id, secret: reg.client_secret, own: reg.own, verifier, redirect, resource: pr.resource || url, sib: sib.map((e) => ({ url: e.url, name: e.name })), at: Date.now() });
+    signIns.set(state, { name, title: title || name, url, rule: X.mcps[old]?.rule ?? rule, meta, client: reg.client_id, secret: reg.client_secret, own: reg.own, verifier, redirect, turn, resource: pr.resource || url, sib: sib.map((e) => ({ url: e.url, name: e.name })), at: Date.now() });
     const listedScope = sib.length ? [...new Set(sib.flatMap((e) => String(e.scope ?? "").split(/\s+/)).filter(Boolean))].join(" ") || undefined // all the Google tools' scopes, in one consent
       : (appTools().allow ?? []).find?.((e) => e?.url === url)?.scope; // the app's narrower scopes for a tool
     const google = new URL(meta.authorization_endpoint).hostname === "accounts.google.com"; // a refresh token only with these
@@ -262,6 +262,8 @@ async function oauthCallback(q) {
     await relist(X.mcps[n]).catch(() => {});
   }
   saveX();
+  // Started by the agent in a turn: the next one starts now, where that one ran, so it finishes the task with the new tools (unless they're already talking).
+  if (p.turn && !busy()) awake().catch(() => {}), userTurn(`[${E.SAAS_NAME || "anymcp"}] ${p.title} is connected.`, [], undefined, p.turn.tg);
   return p.title;
 }
 const toolsInfo = () => ({
@@ -304,7 +306,7 @@ async function setting(c, ask) {
   }
   if (/^schedule/.test(c.action)) return schedule(c);
   if (ask && (c.client || c.action === "egress" || c.action === "linkedin_login")) throw new Error("Only the user can do that, in Tools & skills."); // keys and passwords never pass through the chat
-  if (c.action === "connect") return connect(String(c.url ?? ""), c.title && String(c.title).slice(0, 40), c.rule, c.client);
+  if (c.action === "connect") return connect(String(c.url ?? ""), c.title && String(c.title).slice(0, 40), c.rule, c.client, ask && { tg: !!job?.tg }); // from a turn: its sign-in carries on there
   if (c.action === "egress") {
     if (!appTools().browser) throw new Error(`${E.SAAS_NAME || "This app"} doesn't offer the browser.`);
     if (c.on && appTools().homeConnection === false) throw new Error(`${E.SAAS_NAME || "This app"} doesn't offer the home connection.`);
@@ -696,7 +698,7 @@ function attach(res, push) { // push: the service's /push curl, held open to kee
   res.on("close", () => (clearInterval(ping), job?.subs.delete(res)));
 }
 async function startJob(text, images, push, tg) {
-  const j = (job = { frames: [], subs: new Set(), done: false, at: Date.now() });
+  const j = (job = { frames: [], subs: new Set(), done: false, at: Date.now(), tg });
   if (state.schedules?.length) reportDue(); // again each turn: a report that failed when the schedule was made would leave it never woken
   cancelled = false;
   const send = (f) => (j.frames.push(f), j.subs.forEach((r) => frame(r, f)));
@@ -811,8 +813,12 @@ const awake = async () => { const a = appTools().awake; if (a) await fetch(a.api
 const OPTS = /```options[ \t]*\n([\s\S]*?)```/;
 function tgReply(out, head = out.error ? "⚠ " : "") { // an options block (even with text after it) becomes buttons (callback_data o<i>)
   const m = [...(out.reply ?? "").matchAll(new RegExp(OPTS, "g"))].at(-1);
-  const opts = m ? m[1].split("\n").map((o) => o.replace(/^\s*[-*]\s+/, "").trim()).filter(Boolean).slice(0, 20) : [];
-  return say(head + (out.error ?? (m ? out.reply.slice(0, m.index).trimEnd() + "\n\n" + out.reply.slice(m.index + m[0].length).trimStart() : out.reply ?? "")).replace(/```signin[ \t]*\n\s*(\S+)[^`]*```/g, "$1").trim(), opts.length ? { reply_markup: { inline_keyboard: opts.map((o, i) => [{ text: o.slice(0, 200), callback_data: `o${i}` }]) } } : {})
+  const opts = m ? m[1].split("\n").map((o) => o.replace(/^\s*[-*]\s+/, "").trim()).filter(Boolean).slice(0, 20) : [], links = [];
+  // A signin block (URL, then an optional label) becomes a link button, as in the chat.
+  const text = (out.error ?? (m ? out.reply.slice(0, m.index).trimEnd() + "\n\n" + out.reply.slice(m.index + m[0].length).trimStart() : out.reply ?? ""))
+    .replace(/```signin[ \t]*\n\s*(https?:\/\/\S+)[ \t]*\n?([^`\n]*)[^`]*```/g, (_, url, label) => (links.push([{ text: label.trim().slice(0, 80) || "Sign in", url }]), ""));
+  const rows = [...links, ...opts.map((o, i) => [{ text: o.slice(0, 200), callback_data: `o${i}` }])];
+  return say(head + text.replace(/\n{3,}/g, "\n\n").trim(), rows.length ? { reply_markup: { inline_keyboard: rows } } : {})
     .then(async () => { for (const s of [out.submit?.shot, ...(out.shown ?? [])].filter(Boolean)) await sendShot(s); });
 }
 // The images the turn showed in the bar (a form's screenshot, show_image's pictures) follow its message as photos.
@@ -864,7 +870,7 @@ async function telegramUpdate(u) { // awaited before Telegram's 200: once no req
   const file = !q && (msg.document || msg.photo?.length);
   if (q) {
     await tg("answerCallbackQuery", { callback_query_id: q.id });
-    text = msg.reply_markup?.inline_keyboard?.flat()[Number(/^o(\d{1,2})$/.exec(q.data ?? "")?.[1] ?? -1)]?.text;
+    text = /^o\d{1,2}$/.test(q.data ?? "") ? msg.reply_markup?.inline_keyboard?.flat().find((b) => b.callback_data === q.data)?.text : null; // sign-in link buttons come first
   }
   if (/^\/start\b/.test(text ?? "")) t.chat = msg.chat.id;
   save();
