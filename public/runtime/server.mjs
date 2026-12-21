@@ -808,11 +808,11 @@ const say = async (text, extra) => { // as HTML; the plain text if Telegram can'
 };
 // A turn started on the Sprite: the service keeps it up until the turn ends (as the bar's awake), with the due key.
 const awake = async () => { const a = appTools().awake; if (a) await fetch(a.api, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sub: E.USER_SUB, key: a.key, awake: true }), signal: AbortSignal.timeout(10e3) }).catch((e) => console.error("awake:", e.message)); };
-const OPTS = /```options[ \t]*\n([\s\S]*?)```\s*$/;
-function tgReply(out, head = out.error ? "⚠ " : "") { // a trailing options block becomes buttons (callback_data o<i>)
-  const m = OPTS.exec(out.reply ?? "");
+const OPTS = /```options[ \t]*\n([\s\S]*?)```/;
+function tgReply(out, head = out.error ? "⚠ " : "") { // an options block (even with text after it) becomes buttons (callback_data o<i>)
+  const m = [...(out.reply ?? "").matchAll(new RegExp(OPTS, "g"))].at(-1);
   const opts = m ? m[1].split("\n").map((o) => o.replace(/^\s*[-*]\s+/, "").trim()).filter(Boolean).slice(0, 20) : [];
-  return say(head + (out.error ?? (m ? out.reply.slice(0, m.index) : out.reply ?? "")).replace(/```signin[ \t]*\n\s*(\S+)[^`]*```/g, "$1").trim(), opts.length ? { reply_markup: { inline_keyboard: opts.map((o, i) => [{ text: o.slice(0, 200), callback_data: `o${i}` }]) } } : {})
+  return say(head + (out.error ?? (m ? out.reply.slice(0, m.index).trimEnd() + "\n\n" + out.reply.slice(m.index + m[0].length).trimStart() : out.reply ?? "")).replace(/```signin[ \t]*\n\s*(\S+)[^`]*```/g, "$1").trim(), opts.length ? { reply_markup: { inline_keyboard: opts.map((o, i) => [{ text: o.slice(0, 200), callback_data: `o${i}` }]) } } : {})
     .then(async () => { for (const s of [out.submit?.shot, ...(out.shown ?? [])].filter(Boolean)) await sendShot(s); });
 }
 // The images the turn showed in the bar (a form's screenshot, show_image's pictures) follow its message as photos.
