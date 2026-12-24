@@ -324,7 +324,7 @@ async function setting(c, ask) {
   }
   if (c.action === "model") {
     if (SESSION_USD) throw new Error(`On ${E.SAAS_NAME || "the app"}'s Claude, the agent runs on its model. With your own Claude you can pick one.`);
-    if (!["", "opus", "sonnet", "haiku"].includes(c.model)) throw new Error('Give model: "opus", "sonnet", "haiku" or "" for the default.'); // missing: an error, not a silent reset to the default
+    if (!["", "opus", "sonnet", "haiku"].includes(c.model) && !/^claude-[a-z0-9.-]{1,60}$/.test(c.model ?? "")) throw new Error('Give model: "opus", "sonnet", "haiku", a full Claude model id like "claude-opus-5-5", or "" for the default.'); // missing: an error, not a silent reset to the default
     return (X.model = c.model), saveX(), { ok: true };
   }
   if (c.action === "context") { // when the chat is summarised and a turn stops, in tokens; "default" or missing: the default
