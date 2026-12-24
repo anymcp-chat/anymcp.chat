@@ -731,6 +731,8 @@ function next() {
 function takeUpdate() {
   const A = path.dirname(new URL(import.meta.url).pathname), N = path.join(A, "new");
   if (busy() || tgWaits) return;
+  // Claude Code doesn't update itself in -p runs, so "opus" etc. stayed on old models: update it once a day, when idle.
+  if (!(Date.now() - (state.cliUpdated ?? 0) < 864e5)) (state.cliUpdated = Date.now()), save(), spawn("claude", ["update"], { stdio: "ignore" }).on("error", () => {});
   try {
     const fresh = fs.readdirSync(N).filter((f) => f.endsWith(".mjs"));
     const t = (f) => fs.statSync(f).mtimeMs, mine = t(path.join(A, "server.mjs"));
