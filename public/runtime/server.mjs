@@ -867,11 +867,16 @@ const OPTS = /```options[ \t]*\n([\s\S]*?)```/;
 function tgReply(out, head = out.error ? "⚠ " : "") { // an options block (even with text after it) becomes buttons (callback_data o<i>)
   const m = [...(out.reply ?? "").matchAll(new RegExp(OPTS, "g"))].at(-1);
   const opts = m ? m[1].split("\n").map((o) => o.replace(/^\s*[-*]\s+/, "").trim()).filter(Boolean).slice(0, 20) : [], links = [];
-  // A signin block (URL, then an optional label) becomes a link button, as in the chat. A secret card, an "Enter NAME" button (as
+  // A signin block (URL, then an optional label) becomes a button, as in the chat. A secret card, an "Enter NAME" button (as
   // Agent Keyboard's ee8790b): a sign-in's localhost link opens /paste inside Telegram; an app key, the app, whose page takes keys.
   const self = appTools().self?.replace(/\/$/, "");
   const text = (out.error ?? (m ? out.reply.slice(0, m.index).trimEnd() + "\n\n" + out.reply.slice(m.index + m[0].length).trimStart() : out.reply ?? ""))
-    .replace(/```signin[ \t]*\n\s*(https?:\/\/\S+)[ \t]*\n?([^`\n]*)[^`]*```/g, (_, url, label) => (links.push([{ text: label.trim().slice(0, 80) || "Sign in", url }]), ""))
+    .replace(/```signin[ \t]*\n\s*(https?:\/\/\S+)[ \t]*\n?([^`\n]*)[^`]*```/g, (_, url, label) => {
+      // An https link opens /signin inside Telegram, which hands it to the phone's own browser; a plain URL button (Telegram's in-app
+      // browser) stays the fallback without an https address here, or for a link so long Telegram might refuse the message.
+      const page = `${self}/signin?${new URLSearchParams({ url })}`, web = /^https:\/\//.test(url) && /^https:\/\//.test(self ?? "") && page.length <= 2048;
+      return links.push([{ text: label.trim().slice(0, 80) || "Sign in", ...(web ? { web_app: { url: page } } : { url }) }]), "";
+    })
     .replace(/```secret[ \t]+([A-Z][A-Z0-9_]{0,63})\b[^`]*```/g, (b, name) => {
       const link = /_REDIRECT_LINK$/.test(name), url = link ? /^https:\/\//.test(self ?? "") && `${self}/paste?name=${name}` : ORIGINS[0];
       return url ? (links.push([{ text: `Enter ${name}`, ...(link ? { web_app: { url } } : { url }) }]), "") : b;
@@ -964,8 +969,9 @@ async function tgOwner(initData) {
   const me = await tg("getMe"), fields = [...p].filter(([k]) => k !== "hash" && k !== "signature").map(([k, v]) => `${k}=${v}`).sort().join("\n");
   return !!me.ok && crypto.verify(null, Buffer.from(`${me.result.id}:WebAppData\n${fields}`), TG_KEY, Buffer.from(p.get("signature") ?? "", "base64url"));
 }
-const PASTE_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><title>Paste the sign-in address</title>
+// The top of both pages a Telegram button opens (/paste, /signin), in the user's Telegram colours.
+const tgHead = (title) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><title>${title}</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
   body{margin:0;padding:24px 20px;background:var(--tg-theme-bg-color,#0a0a0a);color:var(--tg-theme-text-color,#f5f1ea);font:16px/1.5 system-ui,sans-serif}
@@ -974,7 +980,8 @@ const PASTE_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><
   input{width:100%;box-sizing:border-box;margin-top:16px;padding:12px;font:inherit;color:inherit;background:transparent;border:1px solid currentColor;border-radius:8px}
   button{width:100%;min-height:48px;margin-top:12px;border:0;border-radius:8px;font:600 16px system-ui,sans-serif;background:var(--tg-theme-button-color,#ffb86b);color:var(--tg-theme-button-text-color,#141310)}
   button:disabled{opacity:.6}
-</style></head>
+</style></head>`;
+const PASTE_PAGE = `${tgHead("Paste the sign-in address")}
 <body><form id="f">
   <label for="v" id="n"></label><p id="h">After approving you land on a localhost page that won't load. Copy its full address here within 10 minutes.</p>
   <input id="v" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="8192" aria-describedby="h" required autofocus>
@@ -1001,6 +1008,24 @@ const PASTE_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><
       $("m").textContent = "Not connected: " + err.message;
       $("b").disabled = false;
     }
+  };
+</script></body></html>`;
+// What a sign-in button opens inside Telegram: one tap to the phone's own browser (openLink, honoured only after a tap), where
+// saved logins work and sign-ins that refuse Telegram's in-app browser (Figma's) go through. As Agent Keyboard's 302cce5.
+const SIGNIN_PAGE = `${tgHead("Sign in")}
+<body>
+  <p id="m" role="status"></p>
+  <button id="b">Open in browser</button>
+<script>
+  const $ = (id) => document.getElementById(id), tg = window.Telegram?.WebApp;
+  let url;
+  try { url = new URL(new URLSearchParams(location.search).get("url")); } catch {}
+  tg?.ready();
+  if (!tg?.initData || url?.protocol !== "https:") { $("m").textContent = "Open this from the button in Telegram."; $("b").disabled = true; }
+  else $("m").textContent = "Sign in at " + url.host + " in your normal browser, then come back to this chat.";
+  $("b").onclick = () => {
+    tg.openLink(url.href);
+    setTimeout(() => tg.close(), 1000);
   };
 </script></body></html>`;
 
@@ -1093,6 +1118,7 @@ http
       return oauthCallback(url.searchParams).then((t) => page(`${t} is connected. You can close this window.`), (e) => page(`Couldn't connect: ${e.message}`));
     }
 
+    if (url.pathname === "/signin" && req.method === "GET") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(SIGNIN_PAGE);
     if (url.pathname === "/paste" && req.method === "GET") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(PASTE_PAGE);
     if (url.pathname === "/paste" && req.method === "POST") {
       try {
