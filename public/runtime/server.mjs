@@ -247,12 +247,16 @@ async function connect(url, title, rule = "default", client, turn) {
     return { authUrl: `${meta.authorization_endpoint}?${q}`, name };
   }
 }
+// Phones can load the callback twice: every load gets the one sign-in's result; a cancelled one can be retried.
 async function oauthCallback(q) {
-  const p = signIns.get(q.get("state") ?? "");
-  if (!p || Date.now() - p.at > 600e3) throw new Error("This sign-in expired. Start it again from the chat.");
-  signIns.delete(q.get("state"));
-  if (q.get("error")) throw new Error(q.get("error_description") || q.get("error"));
-  const d = await postForm(p.meta.token_endpoint, { grant_type: "authorization_code", code: q.get("code"), redirect_uri: p.redirect, client_id: p.client, client_secret: p.secret, code_verifier: p.verifier, resource: p.resource });
+  const s = q.get("state") ?? "", p = signIns.get(s);
+  if (!p || (!p.done && Date.now() - p.at > 600e3)) throw new Error("This sign-in link doesn't work anymore. If the chat says it's connected, you're all set; if not, start it again from the chat.");
+  if (!p.done && q.get("error")) throw new Error(q.get("error_description") || q.get("error"));
+  if (!p.done) setTimeout(() => signIns.delete(s), 600e3).unref();
+  return (p.done ??= finishSignIn(p, q.get("code")));
+}
+async function finishSignIn(p, code) {
+  const d = await postForm(p.meta.token_endpoint, { grant_type: "authorization_code", code, redirect_uri: p.redirect, client_id: p.client, client_secret: p.secret, code_verifier: p.verifier, resource: p.resource });
   const m = (X.mcps[p.name] = { url: p.url, title: p.title, rule: p.rule, ...(!listed(p.url) && { custom: true }), auth: tokens(d, { token: p.meta.token_endpoint, client: p.client, secret: p.secret, resource: p.resource, own: p.own }) });
   await relist(m).catch(() => {});
   for (const e of p.sib ?? []) { // the other Google tools, connected with the same sign-in: the rule picked for them all (one already there keeps its own)
