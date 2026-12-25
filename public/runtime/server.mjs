@@ -17,7 +17,7 @@
 //                     days; SPENT: {spent, since} carried over from the user's agent before (they turned it off and on again)
 //   ANTHROPIC_BASE_URL, CLAUDE_CODE_OAUTH_TOKEN  Claude via the Sprites connector
 import http from "node:http";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -187,6 +187,7 @@ async function relist(m) {
 async function prep() {
   for (const [n, m] of Object.entries(X.mcps)) {
     if (!allows(m.url)) { delete X.mcps[n]; continue; }
+    if (m.cli) continue; // Claude Code holds its sign-in and tools
     if (m.auth?.refresh && m.auth.exp && m.auth.exp < Date.now() + 120e3)
       try { m.auth = tokens(await postForm(m.auth.token, { grant_type: "refresh_token", refresh_token: m.auth.refresh, client_id: m.auth.client, client_secret: m.auth.secret, resource: m.auth.resource }), m.auth); } catch { m.auth.dead = true; }
     if (!m.auth?.dead && Date.now() - (m.listed ?? 0) > 600e3) await relist(m).catch((e) => e.status === 401 && ((m.auth ??= {}).dead = true)); // also one saved without sign-in: it now shows Sign in
@@ -235,7 +236,8 @@ async function connect(url, title, rule = "default", client, turn) {
     if (!meta.registration_endpoint && !client?.id) throw new Error("That tool doesn't let apps register for sign-in: add your own OAuth client's ID and secret.");
     const redirect = `${self.replace(/\/$/, "")}/oauth/callback`;
     const reg = client?.id ? { client_id: String(client.id).trim(), client_secret: String(client.secret ?? "").trim() || undefined, own: true } : await fetch(meta.registration_endpoint, { method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(15e3),
-      body: JSON.stringify({ client_name: `${E.SAAS_NAME || "anymcp"} agent (anymcp)`, redirect_uris: [redirect], grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" }) }).then((r) => r.json()).catch(() => ({}));
+      body: JSON.stringify({ client_name: `${E.SAAS_NAME || "anymcp"} agent (anymcp)`, redirect_uris: [redirect], grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" }) }).then((r) => (r.status === 401 || r.status === 403 ? { refused: true } : r.json())).catch(() => ({}));
+    if (reg.refused) return cliSignIn(name, title || name, url, X.mcps[old]?.rule ?? rule);
     if (!reg.client_id) throw new Error("That tool refused the sign-in registration.");
     const state = b64u(crypto.randomBytes(24)), verifier = b64u(crypto.randomBytes(32));
     for (const [k, v] of signIns) if (Date.now() - v.at > 600e3) signIns.delete(k);
@@ -246,6 +248,51 @@ async function connect(url, title, rule = "default", client, turn) {
     const q = new URLSearchParams({ response_type: "code", client_id: reg.client_id, redirect_uri: redirect, code_challenge: b64u(crypto.createHash("sha256").update(verifier).digest()), code_challenge_method: "S256", state, resource: pr.resource || url, ...(listedScope ? { scope: listedScope } : pr.scopes_supported?.length && { scope: pr.scopes_supported.join(" ") }), ...(google && { access_type: "offline", prompt: "consent" }) });
     return { authUrl: `${meta.authorization_endpoint}?${q}`, name };
   }
+}
+// A tool that only accepts apps it approved (Figma refuses registration): Claude Code signs in itself, as Agent Keyboard's
+// 9154d6b. `claude mcp login` waits on a localhost callback here; the user pastes the address they land on into a
+// NAME_REDIRECT_LINK card (the bar's, or Telegram's /paste page) and pasted() hands it over, never keeping it. Claude Code
+// keeps and refreshes the tokens under the tool's name, so its tools load as { type, url } with no header. service/tla/PasteSignIn.tla.
+const logins = new Map(); // OAuth state -> { name, title, url, rule, port, child, exited, done }
+const LOGINS = path.join(HOME, "mcp-login"); // the "project" the CLI's local-scope entries belong to
+const claudeMcp = (...a) => new Promise((ok) => execFile("claude", ["mcp", ...a], { cwd: LOGINS, timeout: 30e3 }, (e, out, err) => ok(e ? err || out || e.message : null)));
+async function cliSignIn(name, title, url, rule) {
+  for (const [s, l] of logins) if (l.name === name) l.child.kill(), logins.delete(s); // a new link replaces the old one
+  fs.mkdirSync(LOGINS, { recursive: true });
+  await claudeMcp("remove", "--scope", "local", name); // an old entry by that name may have another URL
+  if (await claudeMcp("add", "--transport", "http", "--scope", "local", name, url)) throw new Error("That tool only accepts apps it approved, and Claude Code couldn't add it.");
+  // The login wants a terminal: script(1) gives it one. name is [a-z0-9_], safe in the command line.
+  const child = spawn("script", ["-qfec", `claude mcp login --no-browser ${name}`, "/dev/null"], { cwd: LOGINS, stdio: ["pipe", "pipe", "ignore"] });
+  const exited = new Promise((ok) => child.on("error", () => ok(null)).on("close", ok));
+  const timer = setTimeout(() => child.kill(), 600e3);
+  const link = await new Promise((ok) => {
+    let out = "";
+    const give = setTimeout(() => ok(null), 30e3);
+    exited.then(() => (clearTimeout(give), ok(null)));
+    child.stdout.on("data", (b) => {
+      const m = /(https?:\/\/[^\s\x07\x1b]+[?&]state=[^\s\x07\x1b]+)[\s\x07\x1b]/.exec((out = (out + b).slice(-20e3)));
+      if (m && URL.canParse(m[1])) clearTimeout(give), ok(new URL(m[1]));
+    });
+  });
+  const state = link?.searchParams.get("state"), port = /^http:\/\/(?:localhost|127\.0\.0\.1):(\d+)\/callback$/.exec(link?.searchParams.get("redirect_uri") ?? "")?.[1];
+  if (!state || !port) throw (clearTimeout(timer), child.kill(), new Error("That tool only accepts apps it approved, and Claude Code's own sign-in didn't start."));
+  logins.set(state, { name, title, url, rule, port, child, exited });
+  exited.then(() => (clearTimeout(timer), setTimeout(() => logins.delete(state), 60e3).unref()));
+  return { authUrl: link.href, name, paste: `${name.toUpperCase()}_REDIRECT_LINK` };
+}
+// The pasted localhost link: answered once Claude Code saved the sign-in, so the next turn has the tools. Every paste of it shares one hand-over.
+async function pasted(value) {
+  const q = /^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1):\d+\/callback\?(\S+)$/.exec(String(value ?? "").trim())?.[1], params = new URLSearchParams(q ?? "");
+  const l = q && logins.get(params.get("state"));
+  if (!l) throw new Error(q ? "That sign-in expired or was already used: connect the tool again." : "Paste the whole address of the page you landed on (it starts with http://localhost).");
+  return (l.done ??= (async () => {
+    const r = await fetch(`http://localhost:${l.port}/callback?${params}`, { signal: AbortSignal.timeout(20e3) }).catch(() => null); // only this login's own port
+    r?.body?.cancel().catch(() => {});
+    if ((await Promise.race([l.exited, new Promise((ok) => setTimeout(ok, 20e3, null))])) !== 0) throw (l.child.kill(), new Error("Couldn't connect: connect the tool again."));
+    X.mcps[l.name] = { url: l.url, title: l.title, rule: l.rule, ...(!listed(l.url) && { custom: true }), cli: true };
+    saveX();
+    return l.title;
+  })());
 }
 // Phones can load the callback twice: every load gets the one sign-in's result; a cancelled one can be retried.
 async function oauthCallback(q) {
@@ -352,7 +399,7 @@ async function setting(c, ask) {
   else if (c.action === "rule" && SESSION_USD && (c.name === "shell" || c.name === "browser") && c.rule !== "block") throw new Error(`Not on ${E.SAAS_NAME || "the app"}'s Claude: ${c.name === "shell" ? "Shell & files" : "the Browser"} needs your own.`);
   else if (c.action === "rule" && c.rule in RANK && c.name === "browser") c.rule === "block" ? stopBrowser() : await installBrowser(), (X.browser = c.rule);
   else if (c.action === "rule" && c.rule in RANK) c.name === "web" || c.name === "shell" ? (X[c.name] = c.rule) : (m.rule = c.rule);
-  else if (c.action === "disconnect" && c.name !== "web" && c.name !== "browser" && c.name !== "shell") delete X.mcps[c.name];
+  else if (c.action === "disconnect" && c.name !== "web" && c.name !== "browser" && c.name !== "shell") m.cli && claudeMcp("logout", c.name).then(() => claudeMcp("remove", "--scope", "local", c.name)), delete X.mcps[c.name]; // revokes, then deletes its tokens
   else throw new Error("Unknown change.");
   saveX();
   return { ok: true };
@@ -493,7 +540,7 @@ function plan(confirmed, push) {
   const web = [...(own ? ["WebSearch"] : []), ...(fetchOk ? ["WebFetch"] : []), ...(own && Object.values(X.skills).some((k) => k.on) ? ["Skill"] : [])];
   const sh = (!push || push.sched) && X.shell !== "block" && (free(X.shell) || confirmed.includes("shell")); // only with them: the CLI runs reads and "safe" commands without asking
   const br = browserOn(push), brFree = br && (free(X.browser) || confirmed.includes("browser") || confirmed.includes("submit"));
-  const cfg = JSON.stringify({ mcpServers: { ...Object.fromEntries(xs.map(([n, m]) => [n, { type: "http", url: m.url, timeout: 90e3, ...(m.auth && { headers: { Authorization: `Bearer ${m.auth.access}` } }) }])),
+  const cfg = JSON.stringify({ mcpServers: { ...Object.fromEntries(xs.map(([n, m]) => [n, m.cli ? { type: "http", url: m.url } : { type: "http", url: m.url, timeout: 90e3, ...(m.auth && { headers: { Authorization: `Bearer ${m.auth.access}` } }) }])),
     ...(br && { browser: { type: "stdio", command: process.execPath, args: [new URL("./browser.mjs", import.meta.url).pathname],
       env: { ANYMCP_HOME: HOME, BROWSER_ARMED: X.bypass || confirmed.includes("submit") ? "1" : "", EGRESS: X.egress ? "1" : "", APP_ORIGINS: [new URL(E.MCP_URL).origin, ...ORIGINS].join(","), PATH: E.PATH ?? "" } } }) } });
   const args = [
@@ -820,9 +867,15 @@ const OPTS = /```options[ \t]*\n([\s\S]*?)```/;
 function tgReply(out, head = out.error ? "⚠ " : "") { // an options block (even with text after it) becomes buttons (callback_data o<i>)
   const m = [...(out.reply ?? "").matchAll(new RegExp(OPTS, "g"))].at(-1);
   const opts = m ? m[1].split("\n").map((o) => o.replace(/^\s*[-*]\s+/, "").trim()).filter(Boolean).slice(0, 20) : [], links = [];
-  // A signin block (URL, then an optional label) becomes a link button, as in the chat.
+  // A signin block (URL, then an optional label) becomes a link button, as in the chat. A secret card, an "Enter NAME" button (as
+  // Agent Keyboard's ee8790b): a sign-in's localhost link opens /paste inside Telegram; an app key, the app, whose page takes keys.
+  const self = appTools().self?.replace(/\/$/, "");
   const text = (out.error ?? (m ? out.reply.slice(0, m.index).trimEnd() + "\n\n" + out.reply.slice(m.index + m[0].length).trimStart() : out.reply ?? ""))
-    .replace(/```signin[ \t]*\n\s*(https?:\/\/\S+)[ \t]*\n?([^`\n]*)[^`]*```/g, (_, url, label) => (links.push([{ text: label.trim().slice(0, 80) || "Sign in", url }]), ""));
+    .replace(/```signin[ \t]*\n\s*(https?:\/\/\S+)[ \t]*\n?([^`\n]*)[^`]*```/g, (_, url, label) => (links.push([{ text: label.trim().slice(0, 80) || "Sign in", url }]), ""))
+    .replace(/```secret[ \t]+([A-Z][A-Z0-9_]{0,63})\b[^`]*```/g, (b, name) => {
+      const link = /_REDIRECT_LINK$/.test(name), url = link ? /^https:\/\//.test(self ?? "") && `${self}/paste?name=${name}` : ORIGINS[0];
+      return url ? (links.push([{ text: `Enter ${name}`, ...(link ? { web_app: { url } } : { url }) }]), "") : b;
+    });
   const rows = [...links, ...opts.map((o, i) => [{ text: o.slice(0, 200), callback_data: `o${i}` }])];
   return say(head + text.replace(/\n{3,}/g, "\n\n").trim(), rows.length ? { reply_markup: { inline_keyboard: rows } } : {})
     .then(async () => { for (const s of [out.submit?.shot, ...(out.shown ?? [])].filter(Boolean)) await sendShot(s); });
@@ -887,6 +940,9 @@ async function telegramUpdate(u) { // awaited before Telegram's 200: once no req
   text = text.slice(0, 8000);
   const images = [];
   if (file) { const a = await tgFile(msg); if (typeof a === "string") return say(a); images.push(a); }
+  return tgTurn(text, images);
+}
+async function tgTurn(text, images = []) {
   await awake(); // the service keeps the Sprite up until the turn ends; then idle or queue, in one tick
   if (busy()) { // after the running turn, in the bar's queue (state.pending); the same 10 at most
     if ((state.pending ?? []).filter((m) => m.kind === "user").length >= 10) return say("Too many messages waiting. Try again in a bit.");
@@ -896,6 +952,57 @@ async function telegramUpdate(u) { // awaited before Telegram's 200: once no req
   }
   userTurn(text, images, undefined, true);
 }
+
+// The "Enter NAME" page for a sign-in's localhost link, opened inside Telegram (a Mini App): the owner, by Telegram's Ed25519
+// signature on initData (this Sprite never sees the bot token), pastes it; then "NAME saved" starts a turn as from the chat.
+const TG_KEY = crypto.createPublicKey({ key: Buffer.from("302a300506032b6570032100e7bf03a2fa4602af4580703d88dda5bb59f32ed8b02a56c187fe7d34caed242d", "hex"), format: "der", type: "spki" });
+async function tgOwner(initData) {
+  const p = new URLSearchParams(String(initData ?? "")), age = Date.now() / 1e3 - Number(p.get("auth_date"));
+  let id;
+  try { id = JSON.parse(p.get("user") ?? "").id; } catch {}
+  if (!state.telegram?.chat || id !== state.telegram.owner || !(age > -60 && age < 3600)) return false;
+  const me = await tg("getMe"), fields = [...p].filter(([k]) => k !== "hash" && k !== "signature").map(([k, v]) => `${k}=${v}`).sort().join("\n");
+  return !!me.ok && crypto.verify(null, Buffer.from(`${me.result.id}:WebAppData\n${fields}`), TG_KEY, Buffer.from(p.get("signature") ?? "", "base64url"));
+}
+const PASTE_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><title>Paste the sign-in address</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  body{margin:0;padding:24px 20px;background:var(--tg-theme-bg-color,#0a0a0a);color:var(--tg-theme-text-color,#f5f1ea);font:16px/1.5 system-ui,sans-serif}
+  label{display:block;font:600 16px ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
+  p{margin:6px 0 0;font-size:14px;overflow-wrap:anywhere}
+  input{width:100%;box-sizing:border-box;margin-top:16px;padding:12px;font:inherit;color:inherit;background:transparent;border:1px solid currentColor;border-radius:8px}
+  button{width:100%;min-height:48px;margin-top:12px;border:0;border-radius:8px;font:600 16px system-ui,sans-serif;background:var(--tg-theme-button-color,#ffb86b);color:var(--tg-theme-button-text-color,#141310)}
+  button:disabled{opacity:.6}
+</style></head>
+<body><form id="f">
+  <label for="v" id="n"></label><p id="h">After approving you land on a localhost page that won't load. Copy its full address here within 10 minutes.</p>
+  <input id="v" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="8192" aria-describedby="h" required autofocus>
+  <button id="b">Save</button>
+  <p id="m" role="status">Goes straight to your agent's sign-in, not into this chat.</p>
+</form>
+<script>
+  const $ = (id) => document.getElementById(id), q = new URLSearchParams(location.search), tg = window.Telegram?.WebApp;
+  $("n").textContent = q.get("name");
+  tg?.ready();
+  if (!tg?.initData) { $("m").textContent = "Open this from the button in Telegram."; $("b").disabled = true; }
+  $("f").onsubmit = async (e) => {
+    e.preventDefault();
+    $("b").disabled = true;
+    $("m").textContent = "Connecting…";
+    try {
+      const r = await fetch("paste", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ initData: tg.initData, name: q.get("name"), link: $("v").value }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || "error " + r.status);
+      $("v").value = "";
+      $("m").textContent = "Connected.";
+      setTimeout(() => tg.close(), 800);
+    } catch (err) {
+      $("m").textContent = "Not connected: " + err.message;
+      $("b").disabled = false;
+    }
+  };
+</script></body></html>`;
 
 // ---- HTTP ----
 const json = (res, status, body) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
@@ -986,6 +1093,19 @@ http
       return oauthCallback(url.searchParams).then((t) => page(`${t} is connected. You can close this window.`), (e) => page(`Couldn't connect: ${e.message}`));
     }
 
+    if (url.pathname === "/paste" && req.method === "GET") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(PASTE_PAGE);
+    if (url.pathname === "/paste" && req.method === "POST") {
+      try {
+        const b = await readBody(req);
+        if (!(await tgOwner(b.initData))) return json(res, 401, { error: "Telegram didn't confirm it's you. Close this and tap the button again." });
+        const name = /^[A-Z][A-Z0-9_]{0,63}$/.test(b.name ?? "") ? b.name : "LINK";
+        await pasted(b.link);
+        json(res, 200, { ok: true });
+        await say(`→ ${name} saved`);
+        return tgTurn(`${name} saved`);
+      } catch (e) { return res.headersSent || json(res, 400, { error: e.message }); }
+    }
+
     // The agent's settings tool (agents.mjs): local only, with this process's key; a loosening change needs the turn's Yes.
     if (req.method === "POST" && url.pathname === "/local") {
       if (!/^(::ffff:)?127\.0\.0\.1$|^::1$/.test(req.socket.remoteAddress) || req.headers["x-settings-key"] !== SETTINGS_KEY || !live || live.push) return json(res, 403, { error: "forbidden" });
@@ -1026,7 +1146,9 @@ http
       }
       if (req.method === "GET" && url.pathname === "/tools") return json(res, 200, toolsInfo());
       if (req.method === "POST" && url.pathname === "/tools") {
-        const r = await setting(await readBody(req));
+        const b = await readBody(req);
+        if (b.action === "paste") return json(res, 200, { title: await pasted(b.link), ...toolsInfo() }); // the user's own, never the agent's settings tool
+        const r = await setting(b);
         if (!busy() && live && live.key !== plan(live.confirmed, live.push).key) closeLive(); // an idle live process with the old tools
         return json(res, 200, { ...r, ...toolsInfo() });
       }
