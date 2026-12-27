@@ -363,7 +363,7 @@ async function setting(c, ask) {
     return saveX(), syncSkills(), { ok: true };
   }
   if (/^schedule/.test(c.action)) return schedule(c);
-  if (ask && (c.client || c.action === "egress" || c.action === "linkedin_login")) throw new Error("Only the user can do that, in Tools & skills."); // keys and passwords never pass through the chat
+  if (ask && (c.client || c.another || c.action === "egress" || c.action === "linkedin_login")) throw new Error("Only the user can do that, in Tools & skills."); // keys and passwords never pass through the chat
   if (c.action === "connect") return connect(String(c.url ?? ""), c.title && String(c.title).slice(0, 40), c.rule, c.client, ask && { tg: !!job?.tg }, !!c.another, c.name); // from a turn: its sign-in carries on there
   if (c.action === "egress") {
     if (!appTools().browser) throw new Error(`${E.SAAS_NAME || "This app"} doesn't offer the browser.`);
