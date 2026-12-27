@@ -325,6 +325,7 @@ async function finishSignIn(p, code) {
   return p.title;
 }
 const toolsInfo = () => ({
+  accounts: true, // can hold several Google accounts: an older runtime replaces the first, so the bar has it updated before adding one
   allow: appTools().allow ?? [],
   bypass: !!X.bypass,
   budgets: Object.fromEntries(Object.keys(BUDGETS).map((k) => [k, { usd: budget(k), set: Object.hasOwn(X.budgets, k), default: budgetDefault(k) }])), // usd null: no cap

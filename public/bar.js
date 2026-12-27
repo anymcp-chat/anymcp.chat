@@ -589,7 +589,9 @@
     const gOwn = (e) => e.ownClient && /\.googleapis\.com$/.test(new URL(e.url).hostname), g = offered.filter(gOwn), gNames = g.map((e) => e.name || new URL(e.url).hostname).join(" and ");
     if (g.length > 1) toolsView.append(btn("arrow-right", `${gNames}: sign in`, () => ((connecting = { url: g[0].url, title: g[0].name, names: gNames }), paintMenu())));
     const gAll = Array.isArray(tools.allow) ? tools.allow.filter((e) => e.url && gOwn(e)) : []; // signed in already: one more Google account
-    if (gAll.length && tools.mcps.some((m) => gAll.some((e) => e.url === m.url))) toolsView.append(btn("arrow-right", "Add another Google account", () => ((connecting = { url: gAll[0].url, title: gAll[0].name, names: gAll.map((e) => e.name || new URL(e.url).hostname).join(" and "), another: true }), paintMenu())));
+    if (gAll.length && tools.mcps.some((m) => gAll.some((e) => e.url === m.url))) toolsView.append(!tools.accounts
+      ? btn("arrow-up", "Update your agent to add another Google account", () => menuAct("tool", async () => (await svc("/api/agent", { action: "update" }), await loadTools()))) // busy, it hasn't updated itself yet, and it would replace the first account
+      : btn("arrow-right", "Add another Google account", () => ((connecting = { url: gAll[0].url, title: gAll[0].name, names: gAll.map((e) => e.name || new URL(e.url).hostname).join(" and "), another: true }), paintMenu())));
     for (const e of g.length > 1 ? offered.filter((e) => !gOwn(e)) : offered) toolsView.append(btn("arrow-right", e.preinstalled ? `${e.name || new URL(e.url).hostname}: sign in` : e.name || new URL(e.url).hostname, () => ((connecting = { url: e.url, title: e.name }), paintMenu())));
     const custom = tools.allow === "*" || tools.allow.some((e) => e.custom);
     if (custom || mine.length) toolsView.append(h("Custom MCP connections"));
