@@ -183,6 +183,17 @@ async function relist(m) {
   const ro = (t) => !m.custom && t.annotations?.readOnlyHint; // a pasted URL's own "read-only" isn't taken at its word
   Object.assign(m, { reads: tools.filter(ro).map((t) => t.name), writes: tools.filter((t) => !ro(t)).map((t) => t.name), listed: Date.now() });
 }
+const titled = (t, email) => (email ? `${String(t).replace(/ \([^()]*@[^()]*\)$/, "")} (${email})` : t);
+// A Google tool signed in before accounts had names: its address, from Gmail or its primary calendar, whichever its sign-in covers.
+const asked = new Set(); // once per start and tool: a sign-in that covers neither isn't asked again every turn
+async function nameAccount(m) {
+  if (m.account || asked.has(m.url + m.auth?.access) || m.auth?.dead || !m.auth?.access || !URL.canParse(m.url) || !/\.googleapis\.com$/.test(new URL(m.url).hostname)) return;
+  asked.add(m.url + m.auth.access);
+  for (const [u, k] of [["https://gmail.googleapis.com/gmail/v1/users/me/profile", "emailAddress"], ["https://www.googleapis.com/calendar/v3/calendars/primary", "id"]]) {
+    const email = await fetch(u, { headers: { authorization: `Bearer ${m.auth.access}` }, signal: AbortSignal.timeout(5e3) }).then((r) => (r.ok ? r.json() : null)).then((d) => d?.[k], () => null);
+    if (/^[^\s()@]+@[^\s()@]+$/.test(email ?? "")) return Object.assign(m, { account: email, title: titled(m.title, email) });
+  }
+}
 // Before each turn: drop what the app no longer allows, renew tokens about to expire, re-read tool lists every 10 min.
 async function prep() {
   for (const [n, m] of Object.entries(X.mcps)) {
@@ -190,6 +201,7 @@ async function prep() {
     if (m.cli) continue; // Claude Code holds its sign-in and tools
     if (m.auth?.refresh && m.auth.exp && m.auth.exp < Date.now() + 120e3)
       try { m.auth = tokens(await postForm(m.auth.token, { grant_type: "refresh_token", refresh_token: m.auth.refresh, client_id: m.auth.client, client_secret: m.auth.secret, resource: m.auth.resource }), m.auth); } catch { m.auth.dead = true; }
+    await nameAccount(m);
     if (!m.auth?.dead && Date.now() - (m.listed ?? 0) > 600e3) await relist(m).catch((e) => e.status === 401 && ((m.auth ??= {}).dead = true)); // also one saved without sign-in: it now shows Sign in
   }
   for (const [n, k] of Object.entries(X.skills)) if (!allows(k.url, "skill")) delete X.skills[n];
@@ -309,14 +321,14 @@ async function finishSignIn(p, code) {
   // Google: one entry per account. The one signed in again, else a new one when the entry already belongs to another account.
   let email; try { email = JSON.parse(Buffer.from(d.id_token.split(".")[1], "base64url")).email; } catch {}
   const pick = (url, n, base) => (email && Object.entries(X.mcps).find(([, x]) => x.url === url && x.account === email)?.[0]) ?? (n && !(email && X.mcps[n]?.account && X.mcps[n].account !== email) ? n : slug(base));
-  const titled = (t) => (email ? `${String(t).replace(/ \([^()]*@[^()]*\)$/, "")} (${email})` : t), acct = email && { account: email };
-  p.name = pick(p.url, p.name, p.title), p.title = titled(p.title);
+  const acct = email && { account: email };
+  p.name = pick(p.url, p.name, p.title), p.title = titled(p.title, email);
   const m = (X.mcps[p.name] = { url: p.url, title: p.title, rule: X.mcps[p.name]?.rule ?? p.rule, ...acct, ...(!listed(p.url) && { custom: true }), auth: tokens(d, { token: p.meta.token_endpoint, client: p.client, secret: p.secret, resource: p.resource, own: p.own }) });
   await relist(m).catch(() => {});
   for (const e of p.sib ?? []) { // the other Google tools, connected with the same sign-in: the rule picked for them all (one already there keeps its own)
     if (e.url === p.url) continue;
     const n = pick(e.url, !p.another && Object.entries(X.mcps).find(([, x]) => x.url === e.url)?.[0], e.name || new URL(e.url).hostname.split(".")[0]);
-    X.mcps[n] = { url: e.url, title: titled(X.mcps[n]?.title ?? (e.name || n)), rule: X.mcps[n]?.rule ?? p.rule, ...acct, auth: { ...m.auth, resource: e.url } };
+    X.mcps[n] = { url: e.url, title: titled(X.mcps[n]?.title ?? (e.name || n), email), rule: X.mcps[n]?.rule ?? p.rule, ...acct, auth: { ...m.auth, resource: e.url } };
     await relist(X.mcps[n]).catch(() => {});
   }
   saveX();
@@ -335,7 +347,7 @@ const toolsInfo = () => ({
   context: limits(), // tokens: summarise the chat past this, stop a turn past that
   ...(appTools().browser && { browser: { rule: X.browser, ready: browserReady(), egress: X.egress?.exit ?? null, ...(appTools().homeConnection === false && { home: false }) } }),
   ...(appTools().self && { redirect: `${appTools().self.replace(/\/$/, "")}/oauth/callback` }), // for a tool that needs the user's own OAuth client
-  mcps: Object.entries(X.mcps).map(([name, m]) => ({ name, title: m.title, url: m.url, rule: m.rule, ...(m.auth?.dead && { signIn: true }) })),
+  mcps: Object.entries(X.mcps).map(([name, m]) => ({ name, title: m.title, url: m.url, rule: m.rule, ...(m.account && { account: m.account }), ...(m.auth?.dead && { signIn: true }) })),
   skills: Object.entries(X.skills).map(([name, k]) => ({ name, description: k.description, url: k.url, on: !!k.on, text: k.text })),
   schedulesOk: appTools().schedules !== false,
   ...(appTools().schedules !== false && { schedulesHow: "You can add one yourself: settings schedule_add {prompt, hours: [0-23], minute?, days?: [0-6], tz?}, after the user's Yes." }),
