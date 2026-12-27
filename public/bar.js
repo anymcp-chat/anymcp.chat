@@ -569,7 +569,7 @@
       sel.setAttribute("aria-label", `What ${m.title} may do`);
       for (const [v, t] of RULES) sel.append(l("option", "", (o) => ((o.value = v), (o.textContent = t), (o.selected = m.rule === v))));
       on(sel, "change", () => menuAct("tool", () => toolSet({ action: "rule", name: m.name, rule: sel.value })));
-      row.append(l("span", "", (x) => (x.textContent = m.title)), m.signIn ? btn("", "Sign in", (e) => (e.preventDefault(), Array.isArray(tools.allow) && tools.allow.some((a) => a.url === m.url && a.ownClient) ? ((connecting = { url: m.url, title: m.title }), paintMenu()) : connectTool({ url: m.url, title: m.title }, m.rule)), "ak-opt") : pick(sel),
+      row.append(l("span", "", (x) => (x.textContent = m.title)), m.signIn ? btn("", "Sign in", (e) => (e.preventDefault(), Array.isArray(tools.allow) && tools.allow.some((a) => a.url === m.url && a.ownClient) ? ((connecting = { url: m.url, title: m.title, name: m.name }), paintMenu()) : connectTool({ url: m.url, title: m.title, name: m.name }, m.rule)), "ak-opt") : pick(sel),
         ...(m.fixed ? [] : [l("button", "ak-tools-x", (b) => ((b.type = "button"), b.append(icon("trash", 16)), b.setAttribute("aria-label", `Disconnect ${m.title}`), on(b, "click", (e) => (e.preventDefault(), menuAct("tool", () => toolSet({ action: "disconnect", name: m.name }))))))]));
     }));
     toolsView.append(h("Built in"), l("p", "ak-tools-p", (x) => (x.textContent = `Web search finds pages, Web pages reads them${tools.browser ? ", and the Browser opens them to click and fill in forms" : ""}.${tools.shell ? " Shell & files runs commands and edits files on your agent's own computer, to track down problems with your tools." : ""}${tools.browser || tools.shell ? ` ${tools.browser && tools.shell ? "Both work" : tools.browser ? "The Browser works" : "Shell & files works"} only in your own chats and scheduled runs, never for other people's messages.` : ""}`)));
@@ -586,6 +586,8 @@
     // The app's Google tools with the user's own client share one sign-in (the runtime connects them all): one entry for them.
     const gOwn = (e) => e.ownClient && /\.googleapis\.com$/.test(new URL(e.url).hostname), g = offered.filter(gOwn), gNames = g.map((e) => e.name || new URL(e.url).hostname).join(" and ");
     if (g.length > 1) toolsView.append(btn("arrow-right", `${gNames}: sign in`, () => ((connecting = { url: g[0].url, title: g[0].name, names: gNames }), paintMenu())));
+    const gAll = Array.isArray(tools.allow) ? tools.allow.filter((e) => e.url && gOwn(e)) : []; // signed in already: one more Google account
+    if (gAll.length && tools.mcps.some((m) => gAll.some((e) => e.url === m.url))) toolsView.append(btn("arrow-right", "Add another Google account", () => ((connecting = { url: gAll[0].url, title: gAll[0].name, names: gAll.map((e) => e.name || new URL(e.url).hostname).join(" and "), another: true }), paintMenu())));
     for (const e of g.length > 1 ? offered.filter((e) => !gOwn(e)) : offered) toolsView.append(btn("arrow-right", e.preinstalled ? `${e.name || new URL(e.url).hostname}: sign in` : e.name || new URL(e.url).hostname, () => ((connecting = { url: e.url, title: e.name }), paintMenu())));
     const custom = tools.allow === "*" || tools.allow.some((e) => e.custom);
     if (custom || mine.length) toolsView.append(h("Custom MCP connections"));
@@ -675,7 +677,7 @@
   function connectTool(c, rule) {
     connecting = null; // back to the list, success or error
     menuAct("tool", async () => {
-      const r = await toolSet({ action: "connect", url: c.url, title: c.title, rule, ...(c.client && { client: c.client }) });
+      const r = await toolSet({ action: "connect", url: c.url, title: c.title, rule, ...(c.client && { client: c.client }), ...(c.another && { another: true }), ...(c.name && { name: c.name }) });
       if (r.authUrl && !/^https:\/\//i.test(r.authUrl)) throw new Error("That tool's sign-in isn't an https link."); // it comes from the tool's server
       connecting = r.authUrl ? { url: c.url, title: c.names || c.title || r.name, authUrl: r.authUrl, paste: r.paste } : null; // the client secret isn't kept here
     });
