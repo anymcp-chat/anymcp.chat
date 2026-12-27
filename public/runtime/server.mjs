@@ -642,11 +642,14 @@ function runTurn(text, images, send, push, yes) {
     : { type: "image", source: { type: "base64", media_type: i.type, data: i.data } };
   const now = () => { try { return new Date().toLocaleString("en-US", { timeZone: state.tz || "UTC", dateStyle: "full", timeStyle: "short" }) + ` (${state.tz || "UTC"})`; } catch { return new Date().toISOString(); } };
   const content = (text, images) => [{ type: "text", text: `[It's ${now()} for the user.]` }, ...images.map(block), ...(text ? [{ type: "text", text }] : [])];
-  // A follow-up the user sends while this turn runs goes into it (as Agent Keyboard): the CLI answers each message
-  // with its own result, so the turn ends at the last one, and its reply is all of them.
-  let want = 1;
-  const replies = [];
-  l.inject = (text, images) => (want++, l.c.stdin.write(JSON.stringify({ type: "user", message: { role: "user", content: content(text, images) } }) + "\n"));
+  // A follow-up the user sends while this turn runs goes into it (as Agent Keyboard): the CLI folds it into the
+  // answer it's working on (one result for both) or answers it next (its own result). So the turn ends at the first result
+  // with every message started, not after one result each (a folded one left it "Working…" for good); its reply is all of
+  // them. service/tla/FoldedTurn.tla.
+  const waiting = new Set(), replies = []; // waiting: sent, not started yet, by uuid
+  let life = false; // the CLI says when it starts each message (an old one doesn't: a result each)
+  const say = (text, images) => { const uuid = crypto.randomUUID(); waiting.add(uuid); l.c.stdin.write(JSON.stringify({ type: "user", uuid, message: { role: "user", content: content(text, images) } }) + "\n"); };
+  l.inject = say;
   const names = new Map(), inputs = new Map(), extra = new Map(), tools = [], sent = [], did = [];
   let submit = null, shown = []; // the Browser's ask_to_submit: { shot, answers, url }, shown as a card with the reply
   let repeat = "", repeats = 0, stopped = null, ctx = 0;
@@ -660,6 +663,8 @@ function runTurn(text, images, send, push, yes) {
         const allow = ok && ev.request.requested_schema?.properties?.approval_choice?.enum?.includes("ALLOW_ONCE");
         return l.c.stdin.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: ev.request_id, response: allow ? { action: "accept", content: { approval_choice: "ALLOW_ONCE" } } : { action: "decline" } } }) + "\n");
       }
+      if (ev.type === "command_lifecycle") return (life = true), void (ev.state !== "queued" && waiting.delete(ev.command_uuid));
+      if (ev.type === "result" && !life) waiting.delete([...waiting][0]);
       if (ev.type === "stream_event" && ev.event?.delta?.type === "text_delta") send({ type: "text", text: ev.event.delta.text });
       else if (ev.type === "assistant") {
         const u = ev.message?.usage;
@@ -692,7 +697,7 @@ function runTurn(text, images, send, push, yes) {
           // A message that went out: quoted in the chat under the reply.
           if (!b.is_error && (name === "reply" || name === "message_agent")) sent.push({ to: name === "reply" ? push?.replyTo : String(inputs.get(b.tool_use_id)?.to ?? ""), text: String(inputs.get(b.tool_use_id)?.text ?? "").slice(0, 4000) });
         }
-      } else if (ev.type === "result" && --want > 0) {
+      } else if (ev.type === "result" && waiting.size) {
         if (ev.result) replies.push(ev.result);
       } else if (ev.type === "result" || ev.type === "closed") {
         l.onEvent = l.inject = null;
@@ -704,7 +709,7 @@ function runTurn(text, images, send, push, yes) {
       }
     };
     if (STUDIO) try { fs.mkdirSync(path.join(HOME, "studio"), { recursive: true, mode: 0o700 }), fs.writeFileSync(path.join(HOME, "studio", "turn"), String(Date.now())); } catch {} // the studio's critique rounds start over each turn
-    l.c.stdin.write(JSON.stringify({ type: "user", message: { role: "user", content: content(text, images) } }) + "\n");
+    say(text, images);
   });
 }
 
