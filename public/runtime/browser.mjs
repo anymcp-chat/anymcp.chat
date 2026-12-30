@@ -1,6 +1,7 @@
 // The Browser extra tool (stdio MCP): Playwright's MCP (@playwright/mcp, installed by the runtime under ~/anymcp/browser) in
 // front of one headless Chromium that stays open between turns (CDP on 127.0.0.1:9339), so a filled form waits for the
-// user's Send. This proxy adds save_file and ask_to_submit, hides the tools that run page code, and refuses the final
+// user's Send. This proxy adds save_file, ask_to_submit and ask_to_take_over (the user drives the page: server.mjs's
+// /view, which holds BR/held meanwhile, so every call here is refused), hides the tools that run page code, and refuses the final
 // submit until the user's "Yes, send it (submit)", or always with Bypass on (BROWSER_ARMED): a click on a button named like Submit / Apply / Send,
 // Enter, or typing with submit. By the element's accessible name, so a form whose last button says "Finish" isn't caught.
 // With the user's home connection (EGRESS, the runtime's Tailscale SOCKS5 on 127.0.0.1:1055) every page goes through it, and
@@ -18,7 +19,7 @@ const E = process.env;
 const HOME = E.ANYMCP_HOME || path.join(os.homedir(), "anymcp");
 const BR = path.join(HOME, "browser"), WD = path.join(BR, "work"), PHOTOS = path.join(HOME, "photos");
 const CDP = "http://127.0.0.1:9339", ARMED = E.BROWSER_ARMED === "1", EGRESS = E.EGRESS === "1";
-const LI = /^https:\/\/([\w-]+\.)?linkedin\.com\//i, LOG = path.join(BR, "linkedin.jsonl"), HALT = path.join(BR, "halt"), CAPS = { application: 15, message: 25 };
+const LI = /^https:\/\/([\w-]+\.)?linkedin\.com\//i, LOG = path.join(BR, "linkedin.jsonl"), HALT = path.join(BR, "halt"), HELD = path.join(BR, "held"), CAPS = { application: 15, message: 25 };
 const VERIFY = /Page URL: https:\/\/([\w-]+\.)?linkedin\.com\/(checkpoint|authwall)|Page Title: .*(security verification|captcha|restricted)/i; // LinkedIn's verify, captcha and restriction pages
 const ORIGINS = (E.APP_ORIGINS || "").split(",").filter(Boolean); // save_file's only sources: the app's own
 const HIDDEN = new Set(["browser_evaluate", "browser_run_code_unsafe", "browser_close"]); // page code could click anything; close would end the shared page
@@ -92,6 +93,8 @@ const OWN = [
   { name: "save_file", description: `Download a file from ${ORIGINS.join(" or ") || "the app"} (like a CV PDF link one of its tools gave you) onto this computer, for browser_file_upload. Returns its path.`, inputSchema: { type: "object", properties: { url: { type: "string" } }, required: ["url"] }, annotations: { readOnlyHint: true } },
   { name: "ask_to_submit", description: "When a form is filled and only the final submit is left: shows the user a screenshot of the page and your answers, with Send / Don't send. Then end your turn.",
     inputSchema: { type: "object", properties: { answers: { type: "array", items: { type: "object", properties: { question: { type: "string" }, answer: { type: "string" } }, required: ["question", "answer"] } }, url: { type: "string", description: "The page's link" } }, required: ["answers"] } },
+  { name: "ask_to_take_over", description: "When only the user can go on in this page (a captcha, a \"verify you're human\" step, a code emailed to them): shows them a screenshot and a Take over button, which lets them tap and type in this same page. Then end your turn. For a filled form whose only step left is the check and the submit, use ask_to_submit (its card has Take over too).",
+    inputSchema: { type: "object", properties: { reason: { type: "string", description: "What they need to do there, in one short sentence" }, url: { type: "string", description: "The page's link" } }, required: ["reason"] } },
   ...(EGRESS ? [{ name: "linkedin_log", description: `Every LinkedIn application and message the Browser sent in the last 30 days (time, kind, button, page), newest first. Limits: ${CAPS.application} applications and ${CAPS.message} messages a day.`, inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } }] : []),
 ];
 const sentLog = () => { try { return fs.readFileSync(LOG, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
@@ -110,12 +113,14 @@ async function saveFile(a) {
   fs.writeFileSync(p, b);
   return `Saved to ${p}. Attach it with browser_file_upload {paths: [${JSON.stringify(p)}]} once the page's file chooser is open (click the upload field first).`;
 }
-async function askToSubmit(a) {
+async function askUser(a, take) {
   const answers = (Array.isArray(a.answers) ? a.answers : []).slice(0, 60);
+  fs.writeFileSync(path.join(BR, "page"), /Page URL: (\S+)/.exec(text(await inner("browser_snapshot", {})))?.[1] ?? ""); // the tab Take over opens
   const shot = `${crypto.randomUUID()}.jpg`, tmp = path.join("out", shot);
   const r = await inner("browser_take_screenshot", { type: "jpeg", fullPage: true, filename: tmp });
   if (r.result?.isError || !fs.existsSync(path.join(WD, tmp))) throw new Error(`Couldn't take the screenshot: ${text(r).slice(0, 300)}`);
   fs.renameSync(path.join(WD, tmp), path.join(PHOTOS, shot));
+  if (take) return `Shown to the user (screenshot ${shot}) with a Take over button. Now end your turn: say in one line what they need to do there, with no options block.`;
   return `Shown to the user (screenshot ${shot}, ${answers.length} answers). Nothing is sent. Now end your turn: say in one line that it's ready for them to check, then end with exactly this block:\n\`\`\`options\nYes, send it (submit)\nNo, don't send\n\`\`\``;
 }
 // Why this call must wait for the user's Send, or null. A submit that goes ahead on LinkedIn counts against its day's cap and is logged.
@@ -149,9 +154,11 @@ async function call(m) {
   fs.writeFileSync(path.join(BR, "used"), ""); // the runtime's idle clock
   const reply = (t, err) => out({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: t }], ...(err && { isError: true }) } });
   try {
+    if (fs.existsSync(HELD)) return reply("The user has taken over the page, so the Browser waits for them: tell them, end your turn, and don't retry.", true);
     await route(), await chrome();
     if (name === "save_file") return reply(await saveFile(a));
-    if (name === "ask_to_submit") return reply(await askToSubmit(a));
+    if (name === "ask_to_submit") return reply(await askUser(a));
+    if (name === "ask_to_take_over" && !(EGRESS && fs.existsSync(HALT))) return reply(await askUser(a, true));
     if (name === "linkedin_log") return reply(JSON.stringify(sentLog().filter((e) => Date.now() - e.at < 30 * 864e5).reverse().map((e) => ({ ...e, at: new Date(e.at).toISOString() }))));
     if (HIDDEN.has(name)) return reply("That tool isn't available here.", true);
     if (EGRESS && !READS.has(name)) {
