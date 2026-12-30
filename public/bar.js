@@ -514,7 +514,7 @@
     render();
   }
   const RULES = [["default", "Ask first"], ["ask", "Always ask"], ["allow", "Allow without asking"], ["block", "Block"]];
-  const loadTools = async () => ((tools = await json(await call(agent.url, "/tools"))), status());
+  const loadTools = async () => ((tools = await json(await call(agent.url, `/tools?page=${encodeURIComponent(location.origin + location.pathname)}`))), status());
   const toolSet = async (c) => ((tools = await json(await call(agent.url, "/tools", { method: "POST", body: JSON.stringify(c) }))), status(), tools);
   on(items.tools, "click", () => menuAct("tools", async () => ((toolsOpen = true), await loadTools())));
   function paintTools() {
@@ -1417,6 +1417,7 @@
     if (agent && !had) (loaded = false), note(""), expanded && loadConversation(); // on again: drop the last Turn off's note
     if (!agent && !flow && !offering()) expanded = false;
     render();
+    if (agent && takeLink) (takeLink = false), store("takeover", null), expand(), takeOver();
   }
 
   function status() {
@@ -1690,7 +1691,11 @@
   }
   // Take over: the agent's own Browser page, live, for the user to tap and type in (a captcha, an emailed code). Its pictures come over
   // GET /view and what they do goes back over POST /view, in order; the agent can't touch the page meanwhile (the runtime's openView).
-  let viewer = null;
+  // The link in Telegram (<app>/#anymcp-takeover) opens it as soon as the user is signed in here, even after the app's sign-in page (same tab).
+  const store = (k, v) => { try { return v === undefined ? sessionStorage.getItem(KEY(k)) : v === null ? sessionStorage.removeItem(KEY(k)) : sessionStorage.setItem(KEY(k), v); } catch {} };
+  let viewer = null, takeLink = location.hash === "#anymcp-takeover";
+  if (takeLink) store("takeover", "1"), window.history.replaceState(window.history.state, "", location.pathname + location.search); // a reload doesn't open it again
+  else takeLink = !!store("takeover");
   function takeOver() {
     if (viewer || !agent) return;
     if (busy) return void note("Your agent is working. Wait for it to finish, then take over.", true);
