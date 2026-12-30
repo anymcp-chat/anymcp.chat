@@ -184,6 +184,15 @@ function endView(why, v = view) {
 }
 const between = (n, lo, hi) => Math.min(hi, Math.max(lo, Number(n) || 0));
 const viewSize = (v, w, h) => v.cdp("Emulation.setDeviceMetricsOverride", { width: Math.round(between(w, 320, 1280)), height: Math.round(between(h, 160, 1000)), deviceScaleFactor: 0, mobile: false }); // scale 2 breaks cross-site frames (captchas)
+// Where the page's text fields are, after it changes: a phone only opens its keyboard within the tap itself, too soon to ask then.
+const FIELDS = `JSON.stringify([...document.querySelectorAll('input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset],[type=file],[type=image],[type=range],[type=color]):not(:disabled,:read-only),textarea:not(:disabled,:read-only),[contenteditable=""],[contenteditable=true],[contenteditable=plaintext-only]')].map((e) => e.getBoundingClientRect()).filter((r) => r.width && r.height && r.bottom > 0 && r.top < innerHeight).slice(0, 200).map((r) => [r.left, r.top, r.right, r.bottom].map(Math.round)))`;
+function viewFields(v) {
+  v.scan ??= setTimeout(async () => {
+    v.scan = null;
+    const s = (await v.cdp("Runtime.evaluate", { expression: FIELDS, returnByValue: true }).catch(() => null))?.result?.value;
+    if (view === v && typeof s === "string" && s !== v.fields) frame(v.res, { fields: JSON.parse((v.fields = s)) });
+  }, 150);
+}
 async function openView(res, q, tg) {
   if (!browserOn(null)) throw new Error("The Browser is off.");
   if (busy()) throw new Error("Your agent is working. Wait for it to finish, or stop it, then take over.");
@@ -207,7 +216,7 @@ async function openView(res, q, tg) {
       const m = JSON.parse(e.data), p = m.params;
       if (m.id) waits.get(m.id)?.(m), waits.delete(m.id);
       else if (view !== v) return;
-      else if (m.method === "Page.screencastFrame") res.write(`data: ${JSON.stringify({ jpg: p.data })}\n\n`, () => setTimeout(() => v.cdp("Page.screencastFrameAck", { sessionId: p.sessionId }).catch(() => {}), 60)); // the next frame waits for this one to go out
+      else if (m.method === "Page.screencastFrame") viewFields(v), res.write(`data: ${JSON.stringify({ jpg: p.data })}\n\n`, () => setTimeout(() => v.cdp("Page.screencastFrameAck", { sessionId: p.sessionId }).catch(() => {}), 60)); // the next frame waits for this one to go out
       else if (m.method === "Page.javascriptDialogOpening") frame(res, { dialog: p.message, type: p.type });
       else if (m.method === "Page.frameNavigated" && !p.frame.parentId) frame(res, { url: p.frame.url });
     };
@@ -245,7 +254,12 @@ async function viewInput(v, list) {
     } else if (e?.t === "up") v.skip || go("Input.dispatchMouseEvent", { type: "mouseReleased", ...at, button: "left", clickCount: 1 });
     else if (e?.t === "move") go("Input.dispatchMouseEvent", { type: "mouseMoved", ...at, ...(e.b && { button: "left", buttons: 1 }) });
     else if (e?.t === "wheel") go("Input.dispatchMouseEvent", { type: "mouseWheel", ...at, deltaX: between(e.dx, -3000, 3000), deltaY: between(e.dy, -3000, 3000) });
-    else if (e?.t === "text") go("Input.insertText", { text: String(e.s).slice(0, 5000) });
+    else if (e?.t === "text") {
+      const s = String(e.s).slice(0, 5000);
+      // Short text goes key by key, so a pasted code fills boxes that take one character each.
+      if (/^[ -~]{1,100}$/.test(s)) for (const c of s) for (const type of ["keyDown", "keyUp"]) go("Input.dispatchKeyEvent", { type, key: c, ...(/[a-z0-9 ]/i.test(c) && { windowsVirtualKeyCode: c.toUpperCase().charCodeAt(0) }), ...(type === "keyDown" && { text: c }) });
+      else go("Input.insertText", { text: s });
+    }
     else if (e?.t === "key" && Object.hasOwn(KEYS, e.k)) for (const type of ["keyDown", "keyUp"]) go("Input.dispatchKeyEvent", { type, key: e.k, code: e.k, windowsVirtualKeyCode: KEYS[e.k], ...(e.k === "Enter" && type === "keyDown" && { text: "\r" }) });
     else if (e?.t === "dialog") go("Page.handleJavaScriptDialog", { accept: !!e.ok });
     else if (e?.t === "pick") go("Runtime.evaluate", { expression: `(() => { const s = window.__anymcpPick; if (!s) return; s.selectedIndex = ${Math.trunc(between(e.i, 0, 499))}; for (const t of ["input", "change"]) s.dispatchEvent(new Event(t, { bubbles: true })); })()` });

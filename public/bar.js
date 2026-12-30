@@ -1726,7 +1726,7 @@
     let was = "";
     const key = (k) => put({ t: "key", k }), clear = () => (input.value = was = "");
     const input = l("input", "", (i) => {
-      Object.assign(i, { type: "text", placeholder: "Tap a field, then type here", autocomplete: "off", spellcheck: false });
+      Object.assign(i, { type: "text", placeholder: "Type into the page here", autocomplete: "off", spellcheck: false });
       for (const a of ["autocapitalize", "autocorrect"]) i.setAttribute(a, "off");
       i.setAttribute("aria-label", "Type into the page");
       on(i, "input", () => {
@@ -1755,6 +1755,11 @@
     });
     // Mouse: as it is. Touch: a tap clicks, a drag scrolls, and a finger held still presses (for "press and hold" and sliders).
     const at = (e) => { const r = canvas.getBoundingClientRect(); return { x: ((e.clientX - r.left) / r.width) * canvas.width, y: ((e.clientY - r.top) / r.height) * canvas.height }; };
+    let fields = [], tap = null; // the page's text fields [left, top, right, bottom]; the last touch, if it was a tap
+    on(stage, "click", () => { // a phone opens its keyboard only for a focus within the tap
+      if (tap && fields.some(([x, y, r, b]) => tap.x >= x - 6 && tap.x <= r + 6 && tap.y >= y - 6 && tap.y <= b + 6)) input.focus({ preventScroll: true });
+      tap = null;
+    });
     let p = null; // the pointer that's down: { x, y (last), down: pressed in the page, scroll }
     const press = (o) => (clear(), (p.down = true), put({ t: "down", ...o }));
     on(stage, "mousedown", (e) => e.preventDefault()); // keeps the field's focus (and the keyboard)
@@ -1763,6 +1768,7 @@
       if (!e.isPrimary || e.button || !canvas.width || e.target !== canvas) return;
       stage.setPointerCapture(e.pointerId);
       const o = at(e);
+      tap = null;
       p = { x: e.clientX, y: e.clientY };
       if (e.pointerType === "mouse") press(o), input.focus();
       else v.hold = setTimeout(() => p && !p.scroll && press(o), 350);
@@ -1782,7 +1788,7 @@
     for (const t of ["pointerup", "pointercancel"]) on(stage, t, (e) => {
       if (!e.isPrimary || !p) return;
       clearTimeout(v.hold);
-      if (!p.down && !p.scroll && t === "pointerup") press(at(e));
+      if (!p.down && !p.scroll && t === "pointerup") press((tap = at(e)));
       if (p.down) put({ t: "up", ...at(e) });
       p = null;
     });
@@ -1805,6 +1811,7 @@
           if (canvas.width !== b.width || canvas.height !== b.height) (canvas.width = b.width), (canvas.height = b.height);
           canvas.getContext("2d").drawImage(b, 0, 0), b.close();
         } else if (f.url) where.textContent = new URL(f.url).hostname;
+        else if (f.fields) fields = f.fields;
         else if (f.dialog != null) sheet((d) => { // the page's own alert or confirm; ours, as a phone's in-app browser may not show one
           const say = (label, ok) => opt(label, () => (d.remove(), put({ t: "dialog", ok })));
           d.append(l("p", "", (p) => (p.textContent = f.dialog || "Leave this page?")), say("OK", true), ...(f.type === "alert" ? [] : [say("Cancel", false)]));
